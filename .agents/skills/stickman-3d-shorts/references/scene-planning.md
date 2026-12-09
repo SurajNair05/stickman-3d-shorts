@@ -6,8 +6,8 @@
 
 ## 1. Script, Beat Pacing & Music Arc
 Read `output/<project>/audio_analysis.json` (`full_transcript`, `segments`, `pauses`, `captions`):
-1. **Beat Segmentation (`2.2–3.5s` avg):** Split the script into fast visual beats aligned to clauses and pauses. **Never hold a static shot or motionless camera for more than `2.5s`.**
-2. **4-Stage Dynamic Music Arc:** Tag every shot with `music_mood`: `"setup"` → `"conflict"` → `"climax"` → `"reveal"` so the music bed evolves in energy and instrumentation underneath the VO.
+1. **Beat Segmentation (`2.2–3.5s` avg):** Split the **untouched Gemini TTS** narration into fast visual beats aligned to spoken clauses and pauses. **Never alter or truncate spoken words, and never hold a static shot or motionless camera for more than `2.5s`.**
+2. **4-Stage Dynamic Music Arc:** Tag every shot with `music_mood`: `"setup"` → `"conflict"` → `"climax"` → `"reveal"`. `generate_audio_mix.py` automatically inserts a subtle pre-climax breath/drop before `"climax"` and lifts cleanly during pauses and the `0.6s` outro tail.
 3. **Visual Metaphors & Gags (`2–3/min`):** Replace literal/dry narration stretches with exaggerated visual gags, 3D cutaways, `anime_locked_in_glint` focus moments, or `fuming_rage` steam bursts.
 
 ---
@@ -34,4 +34,4 @@ Read `output/<project>/audio_analysis.json` (`full_transcript`, `segments`, `pau
 ## 4. Shot-by-Shot Blueprint (`output/<project>/scene_plan.md`)
 Document:
 1. **Cast & Costume Continuity Table**
-2. **Shot-by-Shot Table**: Time (`start`–`end`, ending at `max(last_word_end + 0.6s, last_visual_end)`), Spoken Line, `env` + `mood` + `music_mood`, 3-Layer Depth (`FG` / `MG` / `BG`), Camera Grammar Move, Character Blocking + `actions[]` (from the 12 expressions), Particles/Volumetric Lights, and Synced Foley SFX (every cut, whoosh, impact, footstep, slide, and gag).
+2. **Shot-by-Shot Table**: Time (`start`–`end`, ending at `max(vo_duration + 0.6s, last_word_end + 0.6s, last_visual_end)`), Spoken Line, `env` + `mood` + `music_mood`, 3-Layer Depth (`FG` / `MG` / `BG`), Camera Grammar Move, Character Blocking + `actions[]` (from the 12 expressions), Particles/Volumetric Lights, and Synced Foley SFX (transitions -> whoosh, impacts -> thud/slam, pops -> pop, mechanical/cutaways -> slide/click, climax -> riser/sub drop).

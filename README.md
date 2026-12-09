@@ -19,10 +19,10 @@ Turn **a single narration audio file** into a finished `1080x1920` (`9:16`, `30 
 - **6-Move Camera Choreography Grammar**
   - `CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC` (`45°–120°`), `CUTAWAY_PEDESTAL`, `ACTION_TRACK`, and `IMPACT_SHAKE` (`150ms` damped spring), keeping beat lengths crisp (`2.2–3.5s`) with `<= 2.5s` max static hold and Perspective Lock along the 3D road/ground plane.
 
-- **Paced Audio, `-14 LUFS` VO & 4-Stage Dynamic Music (`analyze_audio.py` & `generate_audio_mix.py`)**
-  - Automatically trims dead silences longer than `0.20s` into `vo_paced.wav` before forced word alignment (`faster-whisper`).
+- **Hybrid Audio Stack (`analyze_audio.py` & `generate_audio_mix.py`):**
+  - Uses your uploaded **Gemini TTS VO untouched** (`vo_duration + 0.6s` minimum duration guardrail—never regenerating TTS or splicing spoken words) for word-level forced alignment (`faster-whisper`).
   - Builds zero-gap **1–3 word captions** at `Y = 75.5%` with `0.88 → 1.04 → 1.0` `80ms` entry scale-pop.
-  - Mixes `-14 LUFS` compressed VO, a 4-stage evolving underscore (`setup → conflict → climax → reveal`) ducked `-18 to -22 dB`, and 20+ synthesized foley SFX with an end-frame padding guardrail (`max(last_word_end + 0.6s, last_visual_end)`).
+  - Mixes `-14 LUFS` centered VO, a **local CC0 Foley `.wav` library (`assets/sfx/`)** with organic pitch/gain jitter (and filtered synthesis fallback, zero raw sine-wave beeps), and a 4-stage evolving underscore (`setup → conflict → pre-climax drop → climax → reveal + 0.6s outro tail lift`) sidechain-ducked `-18 to -22 dB`.
 
 ---
 
@@ -35,14 +35,15 @@ Turn **a single narration audio file** into a finished `1080x1920` (`9:16`, `30 
 ├── engine/
 │   ├── package.json                # three, playwright-core
 │   ├── renderer.html               # Unified 3D toon/PBR engine + 2D cel rig + camera grammar + captions
-│   └── render_video.mjs            # Headless Chrome -> FFmpeg frame-accurate muxer
+│   └── render_video.mjs            # Headless Chrome -> FFmpeg frame-accurate muxer (supports --max-seconds smoke test)
+├── assets/sfx/                     # Curated CC0 Foley .wav library (with LICENSE.md)
 ├── references/
 │   ├── scene-planning.md           # Pre-production script & visual planning protocol
 │   ├── style-bible.md              # Unified 3D/cel style, depth, motion & audio spec
 │   └── storyboard-schema.md        # Full JSON schema & supported enums
 └── scripts/
-    ├── analyze_audio.py            # Silence trimming + faster-whisper + zero-gap 1-3 word captions
-    ├── generate_audio_mix.py       # -14 LUFS VO + 4-stage dynamic music + foley SFX
+    ├── analyze_audio.py            # Untouched Gemini TTS forced alignment + zero-gap 1-3 word captions
+    ├── generate_audio_mix.py       # -14 LUFS VO + 4-stage dynamic music + CC0 foley SFX
     └── verify_video.py             # FFprobe verification + 4x2 contact sheet
 ```
 
@@ -62,15 +63,16 @@ Turn **a single narration audio file** into a finished `1080x1920` (`9:16`, `30 
 ## CLI Quick Reference
 
 ```powershell
-# 1. Pace VO & extract word-aligned zero-gap captions
-python .agents/skills/stickman-3d-shorts/scripts/analyze_audio.py --audio narration.wav --out output/proj/audio_analysis.json
+# 1. Force-align untouched Gemini TTS VO & extract zero-gap 1-3 word captions
+python .agents/skills/stickman-3d-shorts/scripts/analyze_audio.py --audio gemini_vo.wav --out output/proj/audio_analysis.json
 
-# 2. Mix -14 LUFS VO + 4-stage dynamic music + synced foley SFX
-python .agents/skills/stickman-3d-shorts/scripts/generate_audio_mix.py --audio output/proj/vo_paced.wav --storyboard output/proj/storyboard.json --out output/proj/mix.wav
+# 2. Mix -14 LUFS VO + 4-stage dynamic music + CC0 foley SFX
+python .agents/skills/stickman-3d-shorts/scripts/generate_audio_mix.py --audio gemini_vo.wav --storyboard output/proj/storyboard.json --out output/proj/mix.wav
 
-# 3. Render 1080x1920 @ 30fps unified 3D MP4
+# 3. Quick 6s pre-render verification test + contact sheet
+node .agents/skills/stickman-3d-shorts/engine/render_video.mjs --storyboard output/proj/storyboard.json --captions output/proj/audio_analysis.json --audio-wav output/proj/mix.wav --max-seconds 6 --out output/proj/test_6s.mp4
+
+# 4. Full render 1080x1920 @ 30fps unified 3D MP4 & verify
 node .agents/skills/stickman-3d-shorts/engine/render_video.mjs --storyboard output/proj/storyboard.json --captions output/proj/audio_analysis.json --audio-wav output/proj/mix.wav --out output/proj/final.mp4
-
-# 4. Verify streams & contact sheet
 python .agents/skills/stickman-3d-shorts/scripts/verify_video.py --video output/proj/final.mp4 --sheet output/proj/preview_sheet.jpg
 ```

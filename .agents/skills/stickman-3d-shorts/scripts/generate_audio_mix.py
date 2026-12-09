@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""3-layer audio mixer: -14 LUFS compressed VO + 4-stage dynamic music bed + synced foley SFX."""
+"""Hybrid 3-layer audio mixer:
+1. Untouched user Gemini TTS VO (-14 LUFS centered & crisp)
+2. Local CC0 Foley WAV library with organic pitch/gain variation (filtered procedural fallback, zero raw sine beeps)
+3. 4-stage evolving dynamic music bed (Setup -> Tension -> Pre-Climax Drop -> Climax -> Reveal & 0.6s Outro Lift)
+   smoothly ducked -18 to -22 dB under speech.
+"""
 
 import argparse
 import json
@@ -13,13 +18,64 @@ import numpy as np
 from scipy import signal
 
 SR = 48000
+SFX_ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "sfx"
+
+# Maps storyboard sfx[].kind -> local CC0 Foley WAV filename prefixes in assets/sfx/
+SFX_FILE_PREFIXES: dict[str, list[str]] = {
+    "whoosh": ["whoosh_0"],
+    "whoosh_fast": ["whoosh_fast_0"],
+    "swipe": ["whoosh_fast_0", "whoosh_0"],
+    "pop": ["pop_0"],
+    "thud": ["thud_0"],
+    "impact": ["thud_0", "slam_0"],
+    "chop": ["thud_0"],
+    "saw": ["thud_0"],
+    "shatter": ["car_crash_0", "thud_0"],
+    "wood_break": ["thud_0"],
+    "crack": ["thud_0", "click_0"],
+    "slam": ["slam_0"],
+    "cannon_boom": ["slam_0"],
+    "explosion": ["slam_0"],
+    "boom": ["slam_0"],
+    "gunshot": ["slam_0"],
+    "rifle_crack": ["slam_0"],
+    "shot": ["slam_0"],
+    "car_crash": ["car_crash_0", "slam_0"],
+    "footstep": ["footstep_0"],
+    "step": ["footstep_0"],
+    "click": ["click_0"],
+    "cut_tick": ["click_0", "pop_0"],
+    "flashlight_click": ["flashlight_click_0", "click_0"],
+    "mech_slide": ["mech_slide_0"],
+    "door_slide": ["mech_slide_0"],
+    "zoom_riser": ["riser_0"],
+    "riser": ["riser_0"],
+    "spooky_chord": ["spooky_drop_0"],
+    "sub_drop": ["spooky_drop_0"],
+    "boing_gag": ["boing_0"],
+    "boing": ["boing_0"],
+    "ding": ["ding_0"],
+    "electric_spark": ["electric_spark_0"],
+    "zap": ["electric_spark_0"],
+    "steam_hiss": ["steam_hiss_0"],
+    "hiss": ["steam_hiss_0"],
+}
 
 
-def decode_vo_normalized(audio_path: str, sample_rate: int = SR) -> np.ndarray:
-    """Decode VO with high-pass, gentle compression, and -14 LUFS loudness normalization."""
+def decode_vo_normalized(audio_path: str, sample_rate: int = SR) -> tuple[np.ndarray, float]:
+    """Decode raw Gemini TTS VO intact (never splicing/altering words) and normalize to -14 LUFS stereo center."""
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", audio_path,
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    raw_dur = float(probe.stdout.strip() or 0.0) if probe.returncode == 0 else 0.0
+
     cmd = [
         "ffmpeg", "-v", "error", "-i", audio_path,
-        "-af", "highpass=f=75,acompressor=threshold=-18dB:ratio=3:attack=5:release=60,loudnorm=I=-14:TP=-1.5:LRA=6",
+        "-af", "highpass=f=75,acompressor=threshold=-18dB:ratio=2.6:attack=6:release=70,loudnorm=I=-14:TP=-1.5:LRA=6",
         "-ac", "2", "-ar", str(sample_rate),
         "-f", "s16le", "pipe:1",
     ]
@@ -28,7 +84,8 @@ def decode_vo_normalized(audio_path: str, sample_rate: int = SR) -> np.ndarray:
         stderr = proc.stderr.decode("utf-8", errors="replace")
         raise RuntimeError(f"ffmpeg VO normalization failed for '{audio_path}': {stderr}")
     pcm = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
-    return pcm.reshape(-1, 2)
+    stereo = pcm.reshape(-1, 2)
+    return stereo, (raw_dur if raw_dur > 0 else len(stereo) / sample_rate)
 
 
 def write_wav_stereo(path: str, audio: np.ndarray, sample_rate: int = SR) -> None:
@@ -52,192 +109,161 @@ def butter_filter(x: np.ndarray, btype: str, cutoff: float | tuple[float, float]
     return signal.lfilter(b, a, x)
 
 
-def synth_sfx(kind: str, rng: np.random.Generator) -> np.ndarray:
+def load_wav_mono(path: Path, target_sr: int = SR) -> np.ndarray:
+    """Decode 16/24/32-bit PCM WAV cleanly into float32 [-1, 1] mono array at target_sr."""
+    with wave.open(str(path), "rb") as w:
+        n_ch = w.getnchannels()
+        sw = w.getsampwidth()
+        fr = w.getframerate()
+        raw = w.readframes(w.getnframes())
+
+    if sw == 2:
+        data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    elif sw == 3:
+        b = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3)
+        u32 = (b[:, 0].astype(np.uint32) | (b[:, 1].astype(np.uint32) << 8) | (b[:, 2].astype(np.uint32) << 16))
+        s32 = np.where(u32 & 0x800000, u32 | 0xFF000000, u32).astype(np.uint32).view(np.int32)
+        data = s32.astype(np.float32) / 8388608.0
+    elif sw == 4:
+        data = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f"Unsupported sample width {sw} in {path}")
+
+    if n_ch > 1:
+        data = data.reshape(-1, n_ch).mean(axis=1)
+
+    if fr != target_sr and len(data) > 0:
+        n_out = max(1, int(round(len(data) * (target_sr / fr))))
+        xp = np.linspace(0.0, 1.0, len(data), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
+        data = np.interp(x_new, xp, data).astype(np.float32)
+
+    # Trim dead silence ends and normalize sample consistently to -2 dB
+    nz = np.where(np.abs(data) > 0.0025)[0]
+    if len(nz) > 0:
+        i0 = max(0, int(nz[0]) - int(0.004 * target_sr))
+        i1 = min(len(data), int(nz[-1]) + int(0.015 * target_sr))
+        data = data[i0:i1]
+    pk = float(np.max(np.abs(data))) if len(data) else 1.0
+    if pk > 1e-6:
+        data = (data / pk * 0.78).astype(np.float32)
+    return data
+
+
+def build_sfx_library() -> dict[str, list[np.ndarray]]:
+    """Preload all CC0 Foley .wav files from assets/sfx/ grouped by filename prefix."""
+    cache: dict[str, list[np.ndarray]] = {}
+    if not SFX_ASSET_DIR.exists():
+        return cache
+    wavs = sorted(SFX_ASSET_DIR.glob("*.wav"))
+    if not wavs:
+        return cache
+
+    loaded: dict[str, np.ndarray] = {}
+    for p in wavs:
+        try:
+            loaded[p.name] = load_wav_mono(p, SR)
+        except Exception:
+            continue
+
+    for kind, prefixes in SFX_FILE_PREFIXES.items():
+        matches: list[np.ndarray] = []
+        for pref in prefixes:
+            for name, arr in loaded.items():
+                if name.startswith(pref):
+                    matches.append(arr)
+        if matches:
+            cache[kind] = matches
+    return cache
+
+
+def apply_organic_variation(wave_mono: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Apply subtle pitch/rate variation (+/-5%) and gain variation (+/-1.5 dB) per trigger."""
+    if len(wave_mono) < 64:
+        return wave_mono
+    rate = float(rng.uniform(0.95, 1.05))
+    n_out = max(32, int(round(len(wave_mono) / rate)))
+    xp = np.linspace(0.0, 1.0, len(wave_mono), endpoint=False)
+    x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
+    shifted = np.interp(x_new, xp, wave_mono).astype(np.float32)
+    gain_jit = float(rng.uniform(0.84, 1.18))
+    return shifted * gain_jit
+
+
+def synth_sfx_fallback(kind: str, rng: np.random.Generator) -> np.ndarray:
+    """Filtered/layered Foley synthesis fallback when no local .wav sample matches (zero raw sine beeps)."""
     kind = kind.lower().strip()
-
-    if kind == "pop":
-        dur = 0.085
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        f = 920.0 * np.exp(-t * 28.0) + 220.0
-        env = np.exp(-t * 42.0) * np.minimum(1.0, t / 0.003)
-        return (np.sin(2.0 * np.pi * np.cumsum(f) / SR) * env * 0.65).astype(np.float32)
-
-    if kind in ("click", "cut_tick"):
-        dur = 0.045
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        tick = butter_filter(rng.standard_normal(len(t)), "bandpass", (1400.0, 4200.0), order=2)
-        body = np.sin(2 * np.pi * 1650.0 * t) * np.exp(-t * 140.0)
-        return ((tick * 0.5 + body * 0.5) * np.exp(-t * 95.0) * 0.58).astype(np.float32)
-
-    if kind == "ding":
-        dur = 0.70
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        sig = (
-            0.55 * np.sin(2 * np.pi * 698.46 * t) * np.exp(-t * 5.5)
-            + 0.28 * np.sin(2 * np.pi * 1396.9 * t) * np.exp(-t * 8.5)
-            + 0.15 * np.sin(2 * np.pi * 2095.4 * t) * np.exp(-t * 12.0)
-        )
-        return (sig * np.minimum(1.0, t / 0.004) * 0.48).astype(np.float32)
 
     if kind in ("whoosh", "swipe", "whoosh_fast"):
         dur = 0.24 if kind == "whoosh_fast" else 0.36
         t = np.linspace(0, dur, int(SR * dur), endpoint=False)
         noise = rng.standard_normal(len(t))
-        low = butter_filter(noise, "bandpass", (240.0, 950.0), order=2)
-        mid = butter_filter(noise, "bandpass", (800.0, 3100.0), order=2)
+        low = butter_filter(noise, "bandpass", (220.0, 920.0), order=2)
+        mid = butter_filter(noise, "bandpass", (780.0, 2900.0), order=2)
         u = t / dur
         w_mid = np.sin(np.pi * u) ** 2
-        return ((low * (1.0 - 0.5 * w_mid) + mid * w_mid) * (np.sin(np.pi * u) ** 1.4) * 0.65).astype(np.float32)
+        return ((low * (1.0 - 0.45 * w_mid) + mid * w_mid) * (np.sin(np.pi * u) ** 1.4) * 0.62).astype(np.float32)
 
-    if kind in ("zoom_riser", "riser"):
-        dur = 0.80
+    if kind in ("chop", "saw", "thud", "impact", "footstep", "step"):
+        dur = 0.16 if kind in ("footstep", "step") else 0.24
+        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
+        n = rng.standard_normal(len(t))
+        thump = butter_filter(n, "lowpass", 180.0, order=2) * np.exp(-t * 24.0) * 1.4
+        crack = butter_filter(n, "bandpass", (650.0, 2800.0), order=2) * np.exp(-t * 42.0) * 0.9
+        body = np.sin(2.0 * np.pi * np.cumsum(145.0 * np.exp(-t * 22.0) + 52.0) / SR) * np.exp(-t * 28.0) * 0.6
+        return np.tanh((thump + crack + body) * 1.2).astype(np.float32) * 0.68
+
+    if kind in ("siren_chirp", "bullet_whiz", "whiz"):
+        dur = 0.46
         t = np.linspace(0, dur, int(SR * dur), endpoint=False)
         u = t / dur
-        f = 110.0 * np.exp(u * 2.1)
-        tone = np.sin(2 * np.pi * np.cumsum(f) / SR) * (u ** 1.5)
-        air = butter_filter(rng.standard_normal(len(t)), "bandpass", (400.0, 3200.0), order=2) * (u ** 2.0)
-        fade_out = np.where(t > dur - 0.05, (dur - t) / 0.05, 1.0)
-        return ((tone * 0.35 + air * 0.45) * fade_out * 0.60).astype(np.float32)
+        air = butter_filter(rng.standard_normal(len(t)), "bandpass", (550.0, 2400.0), order=2)
+        harm = butter_filter(signal.sawtooth(2 * np.pi * (680.0 + 360.0 * np.sin(2 * np.pi * 3.5 * t)) * t), "bandpass", (420.0, 1500.0), order=2)
+        env = np.minimum(1.0, t / 0.03) * np.minimum(1.0, (dur - t) / 0.08)
+        return ((harm * 0.22 + air * 0.30) * env).astype(np.float32)
 
-    if kind in ("gunshot", "rifle_crack", "shot"):
-        dur = 0.65
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        n = rng.standard_normal(len(t))
-        crack = butter_filter(n, "bandpass", (900.0, 5500.0), order=2) * np.exp(-t * 36.0)
-        punch = np.sin(2 * np.pi * np.cumsum(160.0 * np.exp(-t * 24.0) + 45.0) / SR) * np.exp(-t * 18.0)
-        tail = butter_filter(n, "lowpass", 1200.0, order=2) * np.exp(-t * 6.5) * 0.45
-        return np.tanh((crack * 1.4 + punch * 1.1 + tail) * 1.4).astype(np.float32) * 0.85
-
-    if kind in ("cannon_boom", "explosion", "boom"):
-        dur = 1.25
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        n = rng.standard_normal(len(t))
-        sub = np.sin(2 * np.pi * np.cumsum(95.0 * np.exp(-t * 6.0) + 34.0) / SR) * np.exp(-t * 3.4)
-        rumble = butter_filter(n, "lowpass", 420.0, order=2) * np.exp(-t * 2.8)
-        blast = butter_filter(n, "bandpass", (350.0, 2200.0), order=2) * np.exp(-t * 14.0)
-        return np.tanh((sub * 0.9 + rumble * 1.1 + blast * 0.6) * np.minimum(1.0, t / 0.008) * 1.3).astype(np.float32) * 0.88
-
-    if kind in ("shatter", "wood_break", "crack"):
-        dur = 0.52
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        sig = np.zeros_like(t)
-        for offset, amp, freq in [(0.0, 1.0, 1400.0), (0.04, 0.75, 2200.0), (0.09, 0.55, 1800.0), (0.16, 0.4, 2600.0)]:
-            mask = t >= offset
-            lt = t[mask] - offset
-            shard = butter_filter(rng.standard_normal(len(lt)), "bandpass", (freq * 0.6, freq * 1.8), order=2) * np.exp(-lt * 26.0)
-            sig[mask] += shard * amp
-        thump = np.sin(2 * np.pi * 110.0 * t) * np.exp(-t * 22.0) * 0.5
-        return np.tanh((sig * 0.9 + thump) * 1.2).astype(np.float32) * 0.8
-
-    if kind in ("bullet_whiz", "whiz"):
-        dur = 0.55
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        u = t / dur
-        f = 2600.0 * np.exp(-u * 1.65) + 420.0
-        whistle = np.sin(2 * np.pi * np.cumsum(f) / SR) * (np.sin(np.pi * u) ** 1.5)
-        air = butter_filter(rng.standard_normal(len(t)), "bandpass", (600.0, 3600.0), order=2) * (np.sin(np.pi * u) ** 1.2)
-        return ((whistle * 0.35 + air * 0.55) * 0.75).astype(np.float32)
-
-    if kind in ("chop", "saw", "thud"):
-        dur = 0.22
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        wood = np.sin(2 * np.pi * (240.0 * np.exp(-t * 20.0) + 90.0) * t) * np.exp(-t * 24.0)
-        bite = butter_filter(rng.standard_normal(len(t)), "bandpass", (800.0, 3000.0), order=2) * np.exp(-t * 38.0)
-        return ((wood * 0.65 + bite * 0.45) * 0.75).astype(np.float32)
-
-    if kind in ("footstep", "step"):
-        dur = 0.14
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        thump = np.sin(2 * np.pi * (145.0 * np.exp(-t * 25.0) + 55.0) * t) * np.exp(-t * 32.0)
-        scuff = butter_filter(rng.standard_normal(len(t)), "bandpass", (500.0, 1800.0), order=2) * np.exp(-t * 45.0)
-        return ((thump * 0.6 + scuff * 0.35) * 0.55).astype(np.float32)
-
-    if kind in ("mech_slide", "door_slide"):
-        dur = 0.45
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        scrape = butter_filter(rng.standard_normal(len(t)), "bandpass", (320.0, 1600.0), order=2)
-        mod = 0.6 + 0.4 * np.sin(2 * np.pi * 18.0 * t)
-        env = np.sin(np.pi * t / dur) ** 0.8
-        return (scrape * mod * env * 0.52).astype(np.float32)
-
-    if kind in ("boing_gag", "boing"):
-        dur = 0.48
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        f = 240.0 + 180.0 * np.sin(2 * np.pi * 14.0 * t) * np.exp(-t * 4.0)
-        return (np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 5.0) * 0.58).astype(np.float32)
-
-    if kind in ("electric_spark", "zap"):
-        dur = 0.42
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        buzz = signal.sawtooth(2 * np.pi * (120.0 + 40.0 * np.sin(2 * np.pi * 26.0 * t)) * t)
-        crackle = butter_filter(rng.standard_normal(len(t)), "highpass", 2400.0, order=2)
-        gate = (rng.random(len(t)) > 0.72).astype(np.float32)
-        return ((buzz * 0.18 + crackle * gate * 0.65) * (np.sin(np.pi * (t / dur)) ** 0.7) * 0.65).astype(np.float32)
-
-    if kind in ("steam_hiss", "hiss"):
-        dur = 0.48
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        noise = butter_filter(rng.standard_normal(len(t)), "bandpass", (1800.0, 7500.0), order=2)
-        return (noise * np.minimum(1.0, t / 0.03) * np.exp(-t * 5.2) * 0.55).astype(np.float32)
-
-    if kind == "siren_chirp":
-        dur = 0.52
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        f = 720.0 + 420.0 * np.sin(2 * np.pi * 3.8 * t)
-        return (np.sin(2 * np.pi * np.cumsum(f) / SR) * np.minimum(1.0, t / 0.02) * np.minimum(1.0, (dur - t) / 0.06) * 0.24).astype(np.float32)
-
-    if kind == "car_crash":
-        dur = 1.05
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        n = rng.standard_normal(len(t))
-        screech = np.sin(2 * np.pi * 1950.0 * t) * np.where(t < 0.22, np.minimum(1.0, t / 0.04), 0.0) * 0.22
-        lt = np.maximum(0.0, t - 0.18)
-        hit = np.where(t >= 0.18, np.sin(2 * np.pi * np.cumsum(140.0 * np.exp(-lt * 10.0) + 42.0) / SR) * np.exp(-lt * 5.0), 0.0)
-        crunch = np.where(t >= 0.18, butter_filter(n, "bandpass", (400.0, 4800.0), order=2) * np.exp(-lt * 6.5), 0.0)
-        return np.tanh((screech + hit * 1.1 + crunch * 1.2) * 1.3).astype(np.float32) * 0.85
-
-    if kind == "flashlight_click":
-        dur = 0.07
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        c1 = butter_filter(rng.standard_normal(len(t)), "bandpass", (2200.0, 5800.0), order=2) * np.exp(-t * 150.0)
-        c2 = np.where(t >= 0.025, butter_filter(rng.standard_normal(len(t)), "bandpass", (2600.0, 6200.0), order=2) * np.exp(-np.maximum(0.0, t - 0.025) * 180.0), 0.0)
-        return ((c1 + c2 * 0.8) * 0.75).astype(np.float32)
-
-    if kind == "spooky_chord":
-        dur = 1.10
-        t = np.linspace(0, dur, int(SR * dur), endpoint=False)
-        sig = (
-            0.45 * np.sin(2 * np.pi * 146.83 * t)
-            + 0.35 * np.sin(2 * np.pi * 207.65 * t)
-            + 0.25 * np.sin(2 * np.pi * 293.66 * t)
-            + 0.18 * np.sin(2 * np.pi * 415.30 * t)
-        )
-        return (sig * np.minimum(1.0, t / 0.04) * np.exp(-t * 2.2) * 0.42).astype(np.float32)
-
-    return synth_sfx("pop", rng)
+    # Generic warm filtered transient fallback
+    dur = 0.16
+    t = np.linspace(0, dur, int(SR * dur), endpoint=False)
+    n = rng.standard_normal(len(t))
+    wood = butter_filter(n, "bandpass", (340.0, 1600.0), order=2) * np.exp(-t * 32.0)
+    air = butter_filter(n, "bandpass", (1200.0, 3800.0), order=2) * np.exp(-t * 48.0)
+    return np.tanh((wood * 0.9 + air * 0.6) * 1.3).astype(np.float32) * 0.60
 
 
-def get_music_stage(t: float, shots: list[dict[str, Any]], total_dur: float) -> str:
-    """Resolve dynamic music stage ('setup' | 'conflict' | 'climax' | 'reveal') at time t."""
+def get_music_stage(t: float, shots: list[dict[str, Any]], total_dur: float) -> tuple[str, float | None]:
+    """Return current music stage plus timestamp of climax start (for pre-climax drop breath)."""
+    climax_start = None
     for s in shots:
-        if s["start"] <= t < s["end"] and s.get("music_mood"):
-            return str(s["music_mood"]).lower()
+        if str(s.get("music_mood", "")).lower() == "climax":
+            climax_start = float(s.get("start", 0.0))
+            break
+    for s in shots:
+        if float(s.get("start", 0.0)) <= t < float(s.get("end", 0.0)) and s.get("music_mood"):
+            return str(s["music_mood"]).lower(), climax_start
     u = t / max(1.0, total_dur)
     if u < 0.25:
-        return "setup"
+        return "setup", climax_start
     if u < 0.58:
-        return "conflict"
+        return "conflict", climax_start
     if u < 0.82:
-        return "climax"
-    return "reveal"
+        return "climax", climax_start
+    return "reveal", climax_start
 
 
-def synth_dynamic_music(duration: float, shots: list[dict[str, Any]], bpm: float = 120.0) -> np.ndarray:
-    """Synthesize a 4-stage evolving underscore bed across setup -> conflict -> climax -> reveal."""
+def synth_dynamic_music(
+    duration: float,
+    shots: list[dict[str, Any]],
+    last_word_end: float,
+    bpm: float = 120.0,
+) -> np.ndarray:
+    """Synthesize a rich filtered 4-stage underscore bed with a brief pre-climax drop and 0.6s outro tail lift."""
     n_samples = int(np.ceil(duration * SR))
     beat_sec = 60.0 / bpm
-    step_sec = beat_sec / 4.0  # 16th-note resolution for dynamic rhythms
+    step_sec = beat_sec / 4.0  # 16th-note resolution
+    rng = np.random.default_rng(1337)
 
+    # Warm marimba/kalimba & muted pad harmonic palettes across narrative stages
     palettes = {
         "setup": [
             (174.61, [349.23, 440.00, 523.25, 440.00]),
@@ -266,87 +292,118 @@ def synth_dynamic_music(duration: float, shots: list[dict[str, Any]], bpm: float
         i0 = int(t0 * SR)
         if i0 >= n_samples:
             break
-        stage = get_music_stage(t0, shots, duration)
+        stage, climax_start = get_music_stage(t0, shots, duration)
+
+        # Brief dramatic 0.28s drop/breath right before the first climax beat
+        if climax_start is not None and (climax_start - 0.30) <= t0 < climax_start:
+            continue
+
         chords = palettes.get(stage, palettes["setup"])
         bar = (s // 16) % len(chords)
         bass_f, arp = chords[bar]
 
-        # Instrumentation density changes by stage
+        # Warm filtered marimba-like mallet / synth plucks (soft harmonics, zero bare sine beeps)
         play_arp = (s % 2 == 0) if stage in ("setup", "reveal") else True
-        if play_arp and (stage != "climax" or s % 1 == 0):
+        if play_arp:
             note_f = arp[(s // (2 if stage in ("setup", "reveal") else 1)) % len(arp)]
-            dur_n = min(0.24, duration - t0)
+            dur_n = min(0.28, duration - t0)
             ln = int(dur_n * SR)
-            if ln > 10:
+            if ln > 16:
                 lt = np.arange(ln, dtype=np.float64) / SR
-                decay = 14.0 if stage == "climax" else 10.5
-                bright = 0.35 if stage in ("conflict", "climax") else 0.18
-                pluck = (
-                    0.65 * np.sin(2 * np.pi * note_f * lt)
-                    + bright * np.sin(2 * np.pi * note_f * 2.0 * lt)
-                ) * np.exp(-lt * decay) * np.minimum(1.0, lt / 0.005)
-                amp = 0.28 if stage in ("climax", "conflict") else 0.21
-                pan = 0.5 + 0.24 * np.sin(s * 0.7)
+                tri = 2.0 * np.abs(2.0 * ((note_f * lt) % 1.0) - 1.0) - 1.0
+                warm_harm = 0.35 * np.sin(2.0 * np.pi * (note_f * 0.5) * lt)
+                env = np.exp(-lt * (13.0 if stage == "climax" else 9.5)) * np.minimum(1.0, lt / 0.008)
+                pluck = butter_filter((tri * 0.55 + warm_harm) * env, "lowpass", 1800.0 if stage == "setup" else 2800.0, order=2)
+                amp = 0.24 if stage in ("climax", "conflict") else 0.19
+                pan = 0.5 + 0.26 * np.sin(s * 0.7)
                 left[i0 : i0 + ln] += pluck * (1.0 - pan) * amp
                 right[i0 : i0 + ln] += pluck * pan * amp
 
-        # Bass drive: gentle on setup/reveal, driving 8ths on conflict/climax
+        # Warm sustained bass pulse on downbeats / 8ths
         bass_hit = (s % 8 == 0) if stage in ("setup", "reveal") else (s % 4 == 0)
         if bass_hit:
-            dur_b = min(beat_sec * (1.6 if stage in ("setup", "reveal") else 0.9), duration - t0)
+            dur_b = min(beat_sec * (1.7 if stage in ("setup", "reveal") else 0.95), duration - t0)
             lb = int(dur_b * SR)
-            bt = np.arange(lb, dtype=np.float64) / SR
-            bass = (
-                np.sin(2 * np.pi * (bass_f * 0.5) * bt)
-                + (0.25 if stage == "climax" else 0.08) * np.sin(2 * np.pi * bass_f * bt)
-            ) * np.exp(-bt * (2.2 if stage == "setup" else 3.8)) * np.minimum(1.0, bt / 0.012)
-            b_amp = 0.30 if stage in ("conflict", "climax") else 0.18
-            left[i0 : i0 + lb] += bass * b_amp
-            right[i0 : i0 + lb] += bass * b_amp
+            if lb > 16:
+                bt = np.arange(lb, dtype=np.float64) / SR
+                raw_b = (
+                    0.75 * np.sin(2 * np.pi * (bass_f * 0.5) * bt)
+                    + 0.25 * (2.0 * np.abs(2.0 * (((bass_f * 0.5) * bt) % 1.0) - 1.0) - 1.0)
+                )
+                bass = butter_filter(raw_b * np.exp(-bt * (2.2 if stage == "setup" else 3.6)) * np.minimum(1.0, bt / 0.015), "lowpass", 420.0, order=2)
+                b_amp = 0.28 if stage in ("conflict", "climax") else 0.18
+                left[i0 : i0 + lb] += bass * b_amp
+                right[i0 : i0 + lb] += bass * b_amp
 
-        # Percussion pulse in conflict & climax
+        # Filtered brushed shaker/snare pulse during conflict & climax (filtered noise burst, NO sine tick)
         if stage in ("conflict", "climax") and s % 2 == 1:
-            t_len = min(int(0.035 * SR), n_samples - i0)
-            tt = np.arange(t_len, dtype=np.float64) / SR
-            tick = np.sin(2 * np.pi * (1450.0 if stage == "climax" else 1050.0) * tt) * np.exp(-tt * 110.0)
-            p_amp = 0.075 if stage == "climax" else 0.045
-            left[i0 : i0 + t_len] += tick * p_amp
-            right[i0 : i0 + t_len] += tick * p_amp
+            t_len = min(int(0.045 * SR), n_samples - i0)
+            if t_len > 12:
+                tt = np.arange(t_len, dtype=np.float64) / SR
+                shaker = butter_filter(rng.standard_normal(t_len), "bandpass", (2400.0, 6400.0), order=2) * np.exp(-tt * 72.0)
+                p_amp = 0.09 if stage == "climax" else 0.055
+                left[i0 : i0 + t_len] += shaker * p_amp
+                right[i0 : i0 + t_len] += shaker * p_amp
+
+    # Outro lift + gentle resolve swell in closing tail (>= last_word_end)
+    tail_i0 = min(n_samples - 1, max(0, int(last_word_end * SR)))
+    tail_len = n_samples - tail_i0
+    if tail_len > int(0.15 * SR):
+        tt = np.arange(tail_len, dtype=np.float64) / SR
+        fade = np.exp(-tt * 2.2) * np.minimum(1.0, tt / 0.04)
+        sting = (
+            0.35 * np.sin(2 * np.pi * 349.23 * tt)
+            + 0.28 * np.sin(2 * np.pi * 440.00 * tt)
+            + 0.24 * np.sin(2 * np.pi * 523.25 * tt)
+            + 0.18 * np.sin(2 * np.pi * 698.46 * tt)
+        )
+        sting = butter_filter(sting * fade, "lowpass", 2400.0, order=2) * 0.22
+        left[tail_i0:] += sting
+        right[tail_i0:] += sting
 
     stereo = np.stack([left, right], axis=1).astype(np.float32)
-    fade_n = min(int(0.6 * SR), n_samples // 4)
-    if fade_n > 0:
-        ramp = np.linspace(0.0, 1.0, fade_n, dtype=np.float32)[:, None]
-        stereo[:fade_n] *= ramp
-        stereo[-fade_n:] *= ramp[::-1]
+    fade_in = min(int(0.35 * SR), n_samples // 4)
+    fade_out = min(int(0.35 * SR), n_samples // 4)
+    if fade_in > 0:
+        stereo[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)[:, None]
+    if fade_out > 0:
+        stereo[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)[:, None]
     return stereo
 
 
-def compute_ducking_envelope(vocals: np.ndarray, floor: float = 0.22) -> np.ndarray:
-    """Sidechain-style gain curve keeping music -18 to -22 dB beneath active VO."""
+def compute_ducking_envelope(vocals: np.ndarray, last_word_end: float, floor: float = 0.20) -> np.ndarray:
+    """Smooth sidechain ducking envelope: drops music -18 to -22 dB under active speech, lifts in pauses & outro tail."""
     mono = np.mean(np.abs(vocals), axis=1)
     win = int(0.14 * SR)
     env = np.convolve(mono, np.ones(win, dtype=np.float32) / win, mode="same")
-    speech_amt = np.clip((env - 0.012) / 0.04, 0.0, 1.0)
+    speech_amt = np.clip((env - 0.010) / 0.036, 0.0, 1.0)
     target_gain = 1.0 - (1.0 - floor) * speech_amt
+
+    # Slight +3 dB lift during the outro tail after final spoken word
+    n_samples = len(vocals)
+    tail_i0 = min(n_samples, max(0, int((last_word_end + 0.04) * SR)))
+    if tail_i0 < n_samples:
+        target_gain[tail_i0:] = 1.35
+
     b, a = signal.butter(1, 3.2 / (SR * 0.5), btype="low")
-    return np.clip(signal.lfilter(b, a, target_gain), floor, 1.0).astype(np.float32)[:, None]
+    return np.clip(signal.lfilter(b, a, target_gain), floor, 1.35).astype(np.float32)[:, None]
 
 
 def mix_audio(
     narration_path: str,
     storyboard_path: str,
     out_wav: str,
-    music_gain: float = 0.22,
-    sfx_gain: float = 0.72,
+    music_gain: float = 0.30,
+    sfx_gain: float = 0.44,
     bpm: float = 120.0,
 ) -> dict[str, Any]:
-    vocals = decode_vo_normalized(narration_path, sample_rate=SR)
+    vocals, vo_duration = decode_vo_normalized(narration_path, sample_rate=SR)
     storyboard = json.loads(Path(storyboard_path).read_text(encoding="utf-8"))
     shots = storyboard.get("shots", [])
     last_shot_end = max((float(s.get("end", 0.0)) for s in shots), default=0.0)
-    # End-frame padding guardrail
-    duration = max(len(vocals) / SR + 0.55, float(storyboard.get("duration", 0.0)), last_shot_end)
+
+    # Mandatory End-Frame Guardrail: minimum vo_duration + 0.6s (plus shot/storyboard duration)
+    duration = max(vo_duration + 0.60, float(storyboard.get("duration", 0.0)), last_shot_end)
     n_samples = int(np.ceil(duration * SR))
 
     if len(vocals) < n_samples:
@@ -359,15 +416,28 @@ def mix_audio(
         for ev in shot.get("sfx", []):
             sfx_events.append(ev)
 
+    sfx_lib = build_sfx_library()
     rng = np.random.default_rng(42)
     sfx_bus = np.zeros((n_samples, 2), dtype=np.float32)
     placed_count = 0
+    wav_hits = 0
+    synth_hits = 0
+
     for ev in sfx_events:
-        kind = ev.get("kind", "pop")
+        kind = str(ev.get("kind", "pop")).lower().strip()
         t_at = float(ev.get("at", 0.0))
         gain = float(ev.get("gain", 1.0)) * sfx_gain
         pan = float(np.clip(ev.get("pan", 0.0), -0.8, 0.8))
-        wave_mono = synth_sfx(kind, rng) * gain
+
+        if kind in sfx_lib and sfx_lib[kind]:
+            choices = sfx_lib[kind]
+            sample = choices[int(rng.integers(0, len(choices)))]
+            wave_mono = apply_organic_variation(sample, rng) * gain
+            wav_hits += 1
+        else:
+            wave_mono = synth_sfx_fallback(kind, rng) * gain
+            synth_hits += 1
+
         i0 = int(t_at * SR)
         if i0 < 0 or i0 >= n_samples:
             continue
@@ -377,25 +447,46 @@ def mix_audio(
         sfx_bus[i0:i1, 1] += seg * np.sqrt(0.5 * (1.0 + pan))
         placed_count += 1
 
-    music = synth_dynamic_music(duration, shots, bpm=bpm) * music_gain
-    duck = compute_ducking_envelope(vocals, floor=0.22)
-    master = vocals + sfx_bus + (music * duck)
+    # Estimate last spoken word end from VO envelope for outro tail lift
+    mono_vo = np.mean(np.abs(vocals), axis=1)
+    nz_vo = np.where(mono_vo > 0.015)[0]
+    last_word_est = (float(nz_vo[-1]) / SR) if len(nz_vo) else vo_duration
+
+    music = synth_dynamic_music(duration, shots, last_word_est, bpm=bpm) * music_gain
+    duck = compute_ducking_envelope(vocals, last_word_est, floor=0.25)
+    ducked_music = music * duck
+    master = vocals + sfx_bus + ducked_music
 
     peak = float(np.max(np.abs(master))) + 1e-9
     if peak > 0.89:
         master = np.tanh(master / peak * 1.10) * 0.88
 
+    # Report mix level diagnostics
+    vo_rms = float(np.sqrt(np.mean(vocals[: int(vo_duration * SR)] ** 2)) + 1e-9)
+    mus_speech_rms = float(np.sqrt(np.mean(ducked_music[: int(vo_duration * SR)] ** 2)) + 1e-9)
+    sfx_peak_db = 20.0 * np.log10(float(np.max(np.abs(sfx_bus))) + 1e-9)
+    duck_delta_db = 20.0 * np.log10(mus_speech_rms / vo_rms)
+
     write_wav_stereo(out_wav, master, sample_rate=SR)
-    return {"duration": round(duration, 3), "sfx_placed": placed_count, "out_wav": out_wav}
+    return {
+        "duration": round(duration, 3),
+        "vo_duration": round(vo_duration, 3),
+        "sfx_placed": placed_count,
+        "wav_hits": wav_hits,
+        "synth_hits": synth_hits,
+        "duck_delta_db": round(float(duck_delta_db), 1),
+        "sfx_peak_db": round(float(sfx_peak_db), 1),
+        "out_wav": out_wav,
+    }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Mix -14 LUFS VO + dynamic music + synced foley SFX.")
-    parser.add_argument("--audio", required=True, help="Narration audio file (prefer vo_paced.wav).")
+    parser = argparse.ArgumentParser(description="Mix untouched -14 LUFS Gemini TTS VO + dynamic music + CC0 foley SFX.")
+    parser.add_argument("--audio", required=True, help="Untouched input Gemini TTS VO audio file.")
     parser.add_argument("--storyboard", required=True, help="Storyboard JSON with SFX and music_mood.")
     parser.add_argument("--out", required=True, help="Output stereo WAV path.")
-    parser.add_argument("--music-gain", type=float, default=0.22, help="Base music level (default 0.22).")
-    parser.add_argument("--sfx-gain", type=float, default=0.72, help="SFX level (default 0.72).")
+    parser.add_argument("--music-gain", type=float, default=0.30, help="Base un-ducked music gain (default 0.30).")
+    parser.add_argument("--sfx-gain", type=float, default=0.44, help="SFX master gain (default 0.44, -8 to -14 dB peak).")
     parser.add_argument("--bpm", type=float, default=120.0, help="Underscore BPM (default 120).")
     args = parser.parse_args()
 
@@ -407,7 +498,11 @@ def main() -> int:
         sfx_gain=args.sfx_gain,
         bpm=args.bpm,
     )
-    print(f"Mixed {info['duration']}s stereo WAV with {info['sfx_placed']} SFX hits -> {info['out_wav']}")
+    print(
+        f"Mixed {info['duration']}s stereo WAV (VO {info['vo_duration']}s + >=0.6s tail) | "
+        f"{info['sfx_placed']} SFX ({info['wav_hits']} CC0 WAV, {info['synth_hits']} fallback; peak {info['sfx_peak_db']} dBFS) | "
+        f"Music duck {info['duck_delta_db']} dB rel VO -> {info['out_wav']}"
+    )
     return 0
 
 

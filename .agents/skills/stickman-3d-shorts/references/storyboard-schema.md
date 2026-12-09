@@ -3,7 +3,7 @@
 ```json
 {
   "title": "Short Title",
-  "duration": 35.3,
+  "duration": 35.9,
   "bpm": 120,
   "shots": [
     {
@@ -68,4 +68,4 @@
 - **`characters[].pose`**: `idle`, `talking`, `pointing`, `observing`, `walking`, `running`, `chopping`, `crouching`, `peeking`, `ducking`, `sitting`, `shouting`, `celebrating`, `shrug_confused`.
 - **`characters[].held`**: `none`, `flashlight` (with real volumetric 3D light cone + PointLight), `magnifying_glass`, `handcuffs`, `mug`, `axe`.
 - **`fx[]`**: `"sun_vignette"`, `"police_sirens"`, `"speed_lines"`, `"electric_focus"`, `"shockwave_shatter"`, `"muzzle_flash"`.
-- **`sfx[].kind`**: `pop`, `click`, `cut_tick`, `ding`, `whoosh`, `whoosh_fast`, `zoom_riser`, `footstep`, `mech_slide`, `boing_gag`, `gunshot`, `cannon_boom`, `shatter`, `bullet_whiz`, `chop`, `electric_spark`, `steam_hiss`, `siren_chirp`, `car_crash`, `flashlight_click`, `spooky_chord`.
+- **`sfx[].kind`**: `pop`, `click`, `cut_tick`, `ding`, `whoosh`, `whoosh_fast`, `swipe`, `zoom_riser`, `riser`, `footstep`, `mech_slide`, `boing_gag`, `thud`, `impact`, `slam`, `gunshot`, `cannon_boom`, `shatter`, `bullet_whiz`, `chop`, `electric_spark`, `steam_hiss`, `siren_chirp`, `car_crash`, `flashlight_click`, `spooky_chord`, `sub_drop`. (Resolved first from `./assets/sfx/` CC0 Foley `.wav` files with organic pitch/gain jitter.)

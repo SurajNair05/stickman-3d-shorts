@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyze narration audio: trim long silences, force-align word timestamps, and build zero-gap 1-3 word captions."""
+"""Analyze untouched Gemini TTS narration audio: word-level forced alignment, pauses, and 1-3 word captions."""
 
 import argparse
 import json
@@ -214,7 +214,7 @@ def analyze(
     audio_path: str,
     model_size: str = "base.en",
     language: str | None = None,
-    trim_silences: bool = True,
+    trim_silences: bool = False,
     paced_wav_out: str | None = None,
 ) -> dict[str, Any]:
     active_audio = audio_path
@@ -264,8 +264,8 @@ def analyze(
 
     captions = build_caption_beats(all_words, median_rms)
     last_word_end = max((w["end"] for w in all_words), default=raw_duration)
-    # End-Frame Padding Guardrail: max(last_word_end + 0.6s, audio_duration)
-    padded_duration = round(max(last_word_end + 0.60, raw_duration), 3)
+    # End-Frame Guardrail: minimum vo_duration + 0.6s (and >= last_word_end + 0.6s)
+    padded_duration = round(max(raw_duration + 0.60, last_word_end + 0.60), 3)
     pauses = detect_pauses(all_words, padded_duration)
     wps = round(len(all_words) / max(0.1, last_word_end), 2)
 
@@ -296,6 +296,7 @@ def analyze(
     return {
         "source_audio": str(Path(audio_path).resolve()),
         "paced_audio": str(Path(active_audio).resolve()),
+        "vo_duration": raw_duration,
         "duration": padded_duration,
         "last_word_end_time": round(last_word_end, 3),
         "words_per_second": wps,
@@ -315,7 +316,7 @@ def main() -> int:
     parser.add_argument("--out", required=True, help="Output JSON path.")
     parser.add_argument("--model", default="base.en", help="Whisper model size (default: base.en).")
     parser.add_argument("--lang", default=None, help="Optional language code.")
-    parser.add_argument("--no-trim", action="store_true", help="Disable automatic >0.20s dead-silence trimming.")
+    parser.add_argument("--trim-silences", action="store_true", help="Opt-in only: trim >0.20s gaps into vo_paced.wav (default keeps Gemini TTS untouched).")
     args = parser.parse_args()
 
     out_path = Path(args.out)
@@ -324,7 +325,7 @@ def main() -> int:
         args.audio,
         model_size=args.model,
         language=args.lang,
-        trim_silences=not args.no_trim,
+        trim_silences=args.trim_silences,
         paced_wav_out=paced_wav,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)

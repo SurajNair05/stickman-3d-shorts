@@ -632,14 +632,24 @@ function buildEnvironment(envName, shot, scene) {
       }
     }
 
-    // FOREGROUND OCCLUDERS (Layer 1 — closer to camera than characters!)
-    const bollardMat = glossyMat('#D97706', null, 0.25, 0.5);
-    for (const fx of [-2.4, 2.5]) {
-      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.05, 10), bollardMat);
-      bollard.position.set(fx, 0.52, 4.8); bollard.castShadow = true; scene.add(bollard);
+    // FOREGROUND OCCLUDERS (Layer 1 — visibly inside 9:16 foreground closer to camera than characters!)
+    const bollardMat = glossyMat('#D97706', null, 0.28, 0.45);
+    const coneMat = toonMat('#EA580C');
+    const stripeW = toonMat('#F8FAFC');
+    for (const fx of [-1.05, 1.08]) {
+      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.82, 10), bollardMat);
+      bollard.position.set(fx, 0.41, 3.8); bollard.castShadow = true; scene.add(bollard);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.14, 10), stripeW);
+      band.position.set(fx, 0.66, 3.8); scene.add(band);
     }
-    const fgCurb = new THREE.Mesh(new THREE.BoxGeometry(10, 0.25, 0.8), toonMat('#64748B'));
-    fgCurb.position.set(0, 0.12, 5.2); scene.add(fgCurb);
+    if (isAutumn) {
+      for (const pz of [2.5, -1.5, -5.5]) {
+        const pylon = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.68, 10), coneMat);
+        pylon.position.set(1.65, 0.34, pz); scene.add(pylon);
+      }
+    }
+    const fgCurb = new THREE.Mesh(new THREE.BoxGeometry(8, 0.22, 0.55), toonMat('#64748B'));
+    fgCurb.position.set(0, 0.11, 4.1); scene.add(fgCurb);
   } else if (env === 'car_trunk_interior') {
     // Nighttime wet street + 3D dark sedan with hinged raised trunk lid + foreground bumper occluder!
     const roadTex = makePainterlyTex('asphalt_n', '#272D38', '#161A22', 'noise', 10);
@@ -1380,7 +1390,9 @@ async function buildShotScene(shot) {
 
   const props = [];
   for (const p of (shot.props || [])) {
-    const node = buildProp(p); scene.add(node); props.push(node);
+    const node = buildProp(p);
+    node.userData.propId = p.id || null;
+    scene.add(node); props.push(node);
   }
   const emitters = [];
   for (const pe of (shot.particles || [])) {
@@ -1428,8 +1440,10 @@ function applyCameraGrammar(shot, built, localT, dur, absT) {
     cy = height;
     lx = pivot[0]; ly = pivot[1]; lz = pivot[2];
   } else if (move === 'ACTION_TRACK' && built.props.length > 0) {
-    const targetIdx = camSpec.track_prop ?? 0;
-    const target = built.props[targetIdx];
+    const targetKey = camSpec.track_prop ?? 0;
+    const target = (typeof targetKey === 'string'
+      ? built.props.find((p) => p.userData?.propId === targetKey)
+      : built.props[Number(targetKey)]) || built.props[0];
     const tp = target.position;
     const offset = camSpec.offset || [-2.5, 2.6, 8.5];
     cx = tp.x + offset[0]; cy = tp.y + offset[1]; cz = tp.z + offset[2];

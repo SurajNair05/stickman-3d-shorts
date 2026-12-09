@@ -2,7 +2,7 @@
 /**
  * Deterministic frame-by-frame Three.js + 2D Canvas renderer -> FFmpeg MP4 muxer.
  * Usage:
- *   node render_video.mjs --storyboard sb.json --captions audio.json --audio-wav mix.wav --out final.mp4
+ *   node render_video.mjs --storyboard sb.json --captions audio.json --audio-wav mix.wav --out final.mp4 [--max-seconds 6]
  */
 
 import fs from 'node:fs';
@@ -93,18 +93,22 @@ async function main() {
   }
 
   const fps = Number(args.fps || 30);
+  const maxSeconds = Number(args['max-seconds'] || 0);
   const storyboard = JSON.parse(fs.readFileSync(args.storyboard, 'utf-8'));
   const captionsData = args.captions ? JSON.parse(fs.readFileSync(args.captions, 'utf-8')) : { captions: [] };
   const captions = captionsData.captions || storyboard.captions || [];
 
+  const voDur = Number(captionsData.vo_duration || 0);
   const lastWordEnd = Number(captionsData.last_word_end_time || 0);
   const lastShotEnd = Math.max(...(storyboard.shots || []).map((s) => Number(s.end || 0)), 0);
   const duration = Math.max(
+    voDur > 0 ? voDur + 0.6 : 0,
     lastWordEnd > 0 ? lastWordEnd + 0.6 : 0,
     lastShotEnd,
     Number(storyboard.duration || captionsData.duration || 10)
   );
-  const totalFrames = Math.max(1, Math.ceil(duration * fps));
+  const renderDuration = maxSeconds > 0 ? Math.min(duration, maxSeconds) : duration;
+  const totalFrames = Math.max(1, Math.ceil(renderDuration * fps));
 
   const outPath = path.resolve(args.out);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -148,6 +152,7 @@ async function main() {
       '-crf', '18',
       '-c:a', 'aac',
       '-b:a', '192k',
+      ...(maxSeconds > 0 ? ['-t', renderDuration.toFixed(3)] : []),
       '-shortest',
       '-movflags', '+faststart',
       outPath,

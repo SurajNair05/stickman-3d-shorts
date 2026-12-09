@@ -21,4 +21,4 @@
 
 ## 4. Subtitles (`1080x1920`) & Audio Stack
 - **Captions:** Strictly **1–3 words**, zero gaps while speaking, locked at **`Y = 74%–78%`** (`75.5%`), heavy geometric sans-serif, `#FFFFFF` fill, `14px` `#141414` stroke, soft drop shadow, `0.88 → 1.04 → 1.0` `80ms` entry scale-pop.
-- **Audio:** Silences `> 0.20s` trimmed (`2.6–3.0 wps`), `-14 LUFS` compressed VO, 4-stage dynamic music bed (`setup` / `conflict` / `climax` / `reveal`) ducked `-18 to -22 dB`, synced foley on every cut/action/step/gag, and end-frame padding `>= last_word_end + 0.6s`.
+- **Audio:** Uploaded Gemini TTS VO left untouched (never regenerated or spliced) and centered at `-14 LUFS`, 4-stage evolving music bed (`setup → conflict → pre-climax drop → climax → reveal + 0.6s outro tail lift`) sidechain-ducked `-18 to -22 dB` under speech, CC0 Foley `.wav` SFX (`assets/sfx/`) with organic per-trigger pitch/gain variation (or filtered procedural fallback, zero raw sine-wave beeps) sitting around `-8 to -14 dB` peak, and end-frame padding `>= vo_duration + 0.6s`.
