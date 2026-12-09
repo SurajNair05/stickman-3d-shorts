@@ -1179,13 +1179,18 @@ function drawCurvedLimb(ctx, ax, ay, jx, jy, ex, ey, baseW = 14, withHand = fals
   }
 }
 
+const _CHAR_BUF = document.createElement('canvas');
+_CHAR_BUF.width = 512; _CHAR_BUF.height = 768;
+
 function drawStickCharacter(ctx, baseSpec, localT, mood) {
   const spec = resolveCharacterState(baseSpec, localT);
   const cw = ctx.canvas.width, ch = ctx.canvas.height;
   ctx.clearRect(0, 0, cw, ch);
 
-  const cx = cw * 0.5;
+  const bctx = _CHAR_BUF.getContext('2d');
+  bctx.clearRect(0, 0, cw, ch);
   const groundY = ch * 0.92;
+  const cx = cw * 0.5;
   const pose = spec.pose || 'idle';
   const rawExpr = spec.expression || 'neutral';
   const expr = EXPR_ALIASES[rawExpr] || rawExpr;
@@ -1225,20 +1230,29 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
     : (expr === 'shocked_wide' || pose === 'ducking') ? -0.12 + Math.sin(localT * 24) * 0.04
     : Math.sin(localT * 2.0) * 0.05;
 
-  ctx.save();
-  ctx.translate(cx, groundY);
-  ctx.scale(facing * stretchX, squashY);
-  ctx.translate(0, -groundY);
-
   const hipY = Math.min(groundY - 90, groundY - 172 - Math.abs(walk) * 8 + crouchOffset * 0.72);
   const shoulderY = hipY - 120 + crouchOffset * 0.10;
   const headY = shoulderY - 94 + breath * 0.7;
 
-  // Soft ground contact shadow directly beneath feet
+  // 1) Draw ground contact shadow directly onto output canvas so it does NOT emit a white halo
+  ctx.save();
+  ctx.translate(cx, groundY);
+  ctx.scale(facing * stretchX, squashY);
+  ctx.translate(0, -groundY);
   ctx.fillStyle = 'rgba(0,0,0,0.34)';
   ctx.beginPath();
   ctx.ellipse(leanX * 0.4, groundY + 4, 72 + crouchOffset * 0.15, 15, 0, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+
+  // 2) Render crisp cel-shaded character with self-lit luminance lift onto offscreen _CHAR_BUF
+  const c2 = ctx;
+  ctx = bctx;
+
+  ctx.save();
+  ctx.translate(cx, groundY);
+  ctx.scale(facing * stretchX, squashY);
+  ctx.translate(0, -groundY);
 
   if (pose === 'sitting') {
     drawCurvedLimb(ctx, -18, hipY, 44, hipY + 18, 52, hipY + 135, 14);
@@ -1254,22 +1268,26 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
   ctx.translate(leanX * 0.55, 0);
   ctx.rotate(leanX * 0.005);
 
+  // Subtle self-lit minimum luminance lift so characters read crisply even in dim/night scenes
   const palettes = {
-    police: { fill: '#1E3A8A', shade: '#152A63', trim: '#EAB308' },
-    scientist: { fill: '#F1F5F9', shade: '#CBD5E1', trim: '#38BDF8' },
-    suit: { fill: '#263244', shade: '#18202C', trim: '#DC2626' },
-    hoodie: { fill: spec.color || '#D9433B', shade: '#141414', trim: '#FFFDF7' },
-    soldier_khaki: { fill: '#B8A04D', shade: '#8A7532', trim: '#3F2E18' },
-    soldier_grey: { fill: '#6B7280', shade: '#4B5563', trim: '#374151' },
-    general_officer: { fill: '#52606D', shade: '#374151', trim: '#B91C1C' },
+    police: { fill: '#2B4EA8', shade: '#1E3A8A', trim: '#FACC15' },
+    scientist: { fill: '#F8FAFC', shade: '#D6E0EB', trim: '#38BDF8' },
+    suit: { fill: '#35455C', shade: '#232E3E', trim: '#EF4444' },
+    hoodie: { fill: spec.color || '#E54D45', shade: '#141414', trim: '#FFFDF7' },
+    soldier_khaki: { fill: '#C7AE58', shade: '#9A833B', trim: '#4A361D' },
+    soldier_grey: { fill: '#7B8494', shade: '#5A6373', trim: '#475569' },
+    general_officer: { fill: '#607080', shade: '#475569', trim: '#DC2626' },
   };
-  const pal = palettes[outfit] || { fill: spec.color || '#3B82F6', shade: '#1E3A8A', trim: '#FFFDF7' };
+  const pal = palettes[outfit] || { fill: spec.color || '#4B8DF8', shade: '#1E3A8A', trim: '#FFFDF7' };
 
   ctx.fillStyle = pal.fill; ctx.strokeStyle = '#141414'; ctx.lineWidth = 10;
   ctx.beginPath(); ctx.roundRect(-48, shoulderY, 96, 132, 24); ctx.fill();
   ctx.save(); ctx.clip();
-  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  ctx.fillStyle = 'rgba(0,0,0,0.13)';
   ctx.fillRect(-48, shoulderY, 26, 132);
+  // Subtle warm top-right key lift inside torso silhouette
+  ctx.fillStyle = 'rgba(255,250,235,0.14)';
+  ctx.fillRect(10, shoulderY, 38, 132);
   ctx.restore();
   ctx.beginPath(); ctx.roundRect(-48, shoulderY, 96, 132, 24); ctx.stroke();
 
@@ -1332,16 +1350,16 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
   const bArm = solve2Joint(-42, shoulderY + 20, bHandX, bHandY, 68, 68, 1);
   drawCurvedLimb(ctx, -42, shoulderY + 20, bArm.jx, bArm.jy, bArm.ex, bArm.ey, 13, true);
 
-  // Head
+  // Head (warm self-lit ivory luminance floor; soft shadow without washing out face states)
   ctx.save();
   ctx.translate(0, headY); ctx.rotate(headTilt); ctx.translate(0, -headY);
-  ctx.fillStyle = '#F2EFE6'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 11;
+  ctx.fillStyle = '#FAF6EB'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 11;
   ctx.beginPath(); ctx.ellipse(0, headY, 84, 78, 0, 0, Math.PI * 2); ctx.fill();
   ctx.save(); ctx.clip();
-  ctx.fillStyle = mood?.tint || 'rgba(0,0,0,0)'; ctx.fillRect(-100, headY - 100, 200, 200);
-  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.fillStyle = 'rgba(255,250,235,0.14)'; ctx.fillRect(-100, headY - 100, 200, 200);
+  ctx.fillStyle = 'rgba(0,0,0,0.10)';
   ctx.beginPath(); ctx.ellipse(-28, headY - 10, 82, 82, 0, 0, Math.PI * 2); ctx.rect(-120, -120, 320, 1000);
-  ctx.strokeStyle = mood?.rimCol || 'rgba(255,255,255,0.42)'; ctx.lineWidth = 10;
+  ctx.strokeStyle = mood?.rimCol || 'rgba(255,250,235,0.50)'; ctx.lineWidth = 10;
   ctx.beginPath(); ctx.arc(0, headY, 76, -0.9, 0.9); ctx.stroke();
   ctx.restore();
   ctx.beginPath(); ctx.ellipse(0, headY, 84, 78, 0, 0, Math.PI * 2); ctx.stroke();
@@ -1445,7 +1463,7 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
   }
 
   if (hat === 'police_cap') {
-    ctx.fillStyle = '#1E3A8A'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 7;
+    ctx.fillStyle = '#2B4EA8'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 7;
     ctx.beginPath(); ctx.moveTo(-82, headY - 44); ctx.lineTo(82, headY - 44);
     ctx.lineTo(94, headY - 88); ctx.lineTo(0, headY - 104); ctx.lineTo(-94, headY - 88); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#0F172A'; ctx.fillRect(-10, headY - 46, 98, 16); ctx.strokeRect(-10, headY - 46, 98, 16);
@@ -1507,6 +1525,18 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
 
   ctx.restore();
   ctx.restore();
+
+  // 3) Composite subtle feathered warm-white outer rim glow behind the razor-sharp character layer!
+  ctx = c2;
+  ctx.save();
+  ctx.shadowColor = 'rgba(255, 250, 235, 0.30)';
+  ctx.shadowBlur = 24;
+  ctx.drawImage(_CHAR_BUF, 0, 0);
+  ctx.shadowBlur = 12;
+  ctx.shadowColor = 'rgba(255, 250, 235, 0.20)';
+  ctx.drawImage(_CHAR_BUF, 0, 0);
+  ctx.restore();
+  ctx.drawImage(_CHAR_BUF, 0, 0);
 }
 
 function createCharacterNode(spec, mood) {
@@ -1517,7 +1547,7 @@ function createCharacterNode(spec, mood) {
   const h = spec.height || 3.4;
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(h * (512 / 768), h),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.16, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.01, side: THREE.DoubleSide })
   );
   const pos = spec.pos || [0, 0, 0];
   mesh.position.set(pos[0], pos[1] + h * 0.46, pos[2]);
