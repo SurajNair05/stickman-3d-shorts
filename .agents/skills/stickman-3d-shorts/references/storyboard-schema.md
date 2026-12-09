@@ -1,83 +1,71 @@
 # Storyboard JSON Schema (`storyboard.json`)
 
-Every generated video is driven by `storyboard.json` aligned to `audio_analysis.json` and `assets/plates_manifest.json`.
-
 ```json
 {
-  "title": "Short descriptive title",
-  "duration": 12.4,
+  "title": "Short Title",
+  "duration": 35.3,
   "bpm": 120,
   "shots": [
     {
       "id": "shot_001",
       "start": 0.0,
-      "end": 5.86,
-      "bg_image": "output/proj/assets/plate_01.jpg",
-      "depth_image": "output/proj/assets/plate_01_depth.png",
-      "depth_scale": 6.5,
+      "end": 2.6,
+      "env": "intersection",
       "mood": "daylight",
+      "music_mood": "setup",
       "transition": "cut",
-      "transition_dur": 0.45,
       "camera": {
-        "from": { "pos": [-0.5, -1.5, 18.2], "lookAt": [-0.7, -2.0, 2.8], "fov": 45 },
-        "to": { "pos": [0.4, 0.2, 24.8], "lookAt": [0.0, 0.0, 2.2], "fov": 46 },
+        "move": "CRANE_REVEAL",
+        "from": { "pos": [-0.5, 1.8, 5.5], "lookAt": [0, 1.6, 0.5], "fov": 44 },
+        "to": { "pos": [0.8, 3.2, 9.6], "lookAt": [0, 1.8, -1.0], "fov": 46 },
         "easing": "easeInOut",
-        "shake": 0.0
+        "shake": 0.0,
+        "shake_at": 0.0
       },
-      "fx": ["sun_vignette"],
+      "fx": ["police_sirens", "sun_vignette"],
       "props": [
-        {
-          "kind": "blimp_with_tree",
-          "pos": [2.2, 13.8, 2.2],
-          "move_to": [1.8, 8.0, 2.2],
-          "start_u": 0.22,
-          "end_u": 0.88,
-          "scale": 0.85
-        }
+        { "kind": "car_3d", "color": "#2563EB", "police_car": true, "pos": [2.2, 0, -2.5], "rot": [0, 1.57, 0] }
       ],
       "particles": [
-        { "kind": "wood_chips", "pos": [-1.25, -2.5, 3.65], "count": 28, "at": 0.28, "repeat": 0.55, "until": 2.4, "life": 0.55 }
+        { "kind": "dust_puffs", "pos": [1.1, 0.1, 0.5], "count": 14, "at": 1.2, "life": 0.6 }
       ],
       "characters": [
         {
-          "name": "Allied Soldier",
-          "outfit": "soldier_khaki",
-          "hat": "brodie_helmet",
-          "pose": "chopping",
-          "expression": "angry",
-          "held": "axe",
-          "facing": "left",
-          "pos": [-0.15, -4.5, 3.55],
-          "height": 4.3,
-          "look": "left",
+          "name": "Officer",
+          "outfit": "police",
+          "hat": "police_cap",
+          "pose": "pointing",
+          "expression": "angry_yell",
+          "held": "handcuffs",
+          "facing": "right",
+          "pos": [-1.2, 0, 0.5],
+          "height": 2.4,
           "actions": [
-            { "at": 0.0, "pose": "chopping", "expression": "angry", "held": "axe" },
-            { "at": 2.3, "pose": "pointing", "expression": "smug", "look": "up" }
+            { "at": 0.0, "pose": "pointing", "expression": "squint_suspicious", "look": "right" },
+            { "at": 1.1, "pose": "shouting", "expression": "angry_yell", "look": "right" }
           ]
         }
       ],
       "sfx": [
-        { "at": 0.28, "kind": "chop", "gain": 0.90, "pan": -0.1 },
-        { "at": 2.15, "kind": "whoosh", "gain": 0.72, "pan": 0.1 }
+        { "at": 0.1, "kind": "siren_chirp", "gain": 0.85, "pan": -0.2 },
+        { "at": 0.7, "kind": "footstep", "gain": 0.6, "pan": -0.1 }
       ]
     }
   ]
 }
 ```
 
-## Supported Enum Values
-- **`bg_image` & `depth_image`**: Paths from `assets/plates_manifest.json` (`depth_scale: 6.5`). If omitted, falls back to procedural Three.js sky/ground.
-- **`mood`**: `daylight`, `sunrise`, `golden_hour`, `night`, `interior`, `dramatic` (controls character ambient rim tint, fog, and directional lighting).
-- **`transition`**: `cut`, `dissolve` (`transition_dur` in seconds).
-- **`props[].kind`**: `sculpted_tree`, `tree`, `dead_tree`, `fake_tree_cutaway`, `blimp`, `blimp_with_tree`, `sandbag_wall`, `trench_wall`, `cannon`, `bullet_3d`, `crate`, `map_table`, `desk`, `lantern`, `box`, `sphere`, `cylinder`, `cone`.
-  - Optional animation fields: `move_to` `[x,y,z]`, `start_u` (`0..1`), `end_u` (`0..1`), `spin` `[rx,ry,rz]`.
-- **`particles[].kind`**: `wood_chips`, `debris`, `sparks` (`pos`, `count`, `at`, optional `repeat`, `until`, `life`).
-- **`characters[].outfit`**: `soldier_khaki`, `soldier_grey`, `general_officer`, `camo_white`, `suit`, `scientist`, `hoodie`, `worker`, `robe` (or `color: "#hex"`).
-- **`characters[].hat`**: `none`, `brodie_helmet`, `stahlhelm`, `pickelhaube`, `hood_wrap`.
-- **`characters[].pose`**: `idle`, `talking`, `pointing`, `observing`, `walking`, `running`, `chopping`, `crouching`, `peeking`, `ducking`, `aiming_rifle`, `binoculars`, `periscope`, `sitting`, `shouting`, `celebrating`, `holding_pole`. (Add `move_to: [x,y,z]` to travel across the shot.)
-- **`characters[].expression`**: `neutral`, `smug`, `shocked`, `panicked`, `angry`, `furious`, `focus`, `sniper`, `sweating`, `nervous`.
-- **`characters[].look`**: `"auto"` (scans left-right naturally), `"left"`, `"right"`, `"up"`.
-- **`characters[].actions[]`**: Array of `{ "at": <shot_local_sec>, "pose": "...", "expression": "...", "held": "...", "look": "..." }` to animate mid-shot expressions, gestures, crouching/ducking, and reactions!
-- **`characters[].held`**: `none`, `axe`, `rifle`, `sniper_rifle`, `decoy_pole` (supports `shattered_at` relative seconds), `lantern`, `binoculars`, `mug`.
-- **`fx[]`**: `"sun_vignette"`, `"speed_lines"`, `"electric_focus"`, `"shockwave_shatter"`, `"muzzle_flash"` — any item may be an object `{ "kind": "...", "at": <abs_sec>, "pos": [u, v] }` to fire at an exact moment and screen position (`0..1`).
-- **`sfx[].kind`**: `pop`, `click`, `ding`, `whoosh`, `zoom_riser`, `gunshot`, `cannon_boom`, `shatter`, `bullet_whiz`, `chop`, `electric_spark`, `steam_hiss`.
+## Supported Enums
+- **`env`**: `intersection`, `road_chase`, `car_trunk_interior`, `storage_unit`, `alley_dumpster`, `home_hallway`, `forensics_lab`, `battlefield_trench` (all include 3-layer depth & foreground occluders).
+- **`mood`**: `daylight`, `night`, `golden_hour`, `sunrise`, `interior`, `dramatic`.
+- **`music_mood`**: `setup`, `conflict`, `climax`, `reveal`.
+- **`camera.move`**: `CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC` (`pivot`, `radius`, `start_deg`, `end_deg`), `CUTAWAY_PEDESTAL`, `ACTION_TRACK` (`track_prop`, `offset`), `IMPACT_SHAKE` (`shake`, `shake_at`).
+- **`props[].kind`**: `car_3d` (`color`, `police_car`, `driver_expr`), `skeleton` (`stand`, `sway`), `bone_pile`, `tree`, `dead_tree`, `crate`, `sandbag_wall`, `table`, `desk`, `map_table`, `box`, `sphere`, `cylinder`, `cone`.
+- **`particles[].kind`**: `wood_chips`, `dust_puffs`, `debris`, `sparks`.
+- **`characters[].outfit`**: `police`, `scientist`, `suit`, `hoodie`, `soldier_khaki`, `soldier_grey`, `general_officer`.
+- **`characters[].hat`**: `none`, `police_cap`, `brodie_helmet`, `stahlhelm`. (Plus `"glasses": true`.)
+- **`characters[].expression`** (12 states): `neutral`, `smug_side_eye`, `smug_closed_eyes`, `gritting_teeth`, `sweating_nervous`, `shocked_wide`, `angry_yell`, `squint_suspicious`, `happy_laugh`, `shrug_confused`, `anime_locked_in_glint`, `fuming_rage`.
+- **`characters[].pose`**: `idle`, `talking`, `pointing`, `observing`, `walking`, `running`, `chopping`, `crouching`, `peeking`, `ducking`, `sitting`, `shouting`, `celebrating`, `shrug_confused`.
+- **`characters[].held`**: `none`, `flashlight` (with real volumetric 3D light cone + PointLight), `magnifying_glass`, `handcuffs`, `mug`, `axe`.
+- **`fx[]`**: `"sun_vignette"`, `"police_sirens"`, `"speed_lines"`, `"electric_focus"`, `"shockwave_shatter"`, `"muzzle_flash"`.
+- **`sfx[].kind`**: `pop`, `click`, `cut_tick`, `ding`, `whoosh`, `whoosh_fast`, `zoom_riser`, `footstep`, `mech_slide`, `boing_gag`, `gunshot`, `cannon_boom`, `shatter`, `bullet_whiz`, `chop`, `electric_spark`, `steam_hiss`, `siren_chirp`, `car_crash`, `flashlight_click`, `spooky_chord`.

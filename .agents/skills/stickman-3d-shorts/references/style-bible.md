@@ -1,44 +1,24 @@
-# Visual & Sound Style Bible (Extracted from Reference Short)
+# Visual & Sound Style Bible (Unified 3D/2.5D Hybrid Spec)
 
-This style guide captures the exact visual, pacing, caption, and sound-design blueprint derived via `rea-video` frame-by-frame analysis of the reference Short (`1080x1920`, `30 fps`, `9:16`).
+## 1. Unified 3D World Aesthetic (Anti-Clash Rules)
+- **Banned:** Photorealistic stock/AI backgrounds, raw unshaded flat rectangles, uniform 1px–2px thin strokes, pure `#000000` or pure `#FFFFFF` unshaded fills.
+- **Stylized 3D Geometry:** Low-poly beveled 3D environments rendered with `MeshToonMaterial` + procedural painterly roughness/noise textures, paired with `MeshPhysicalMaterial` specular surfaces (wet puddles, polished wood, lab tile, metal, glass).
+- **Warm-vs-Cool Palettes:**
+  - `daylight`: golden key (`#F5C27A`) vs. slate blue sky (`#3A66B8`)
+  - `night`: moonlit indigo (`#1E2842`) vs. warm lantern/streetlight amber (`#FF9B3D`)
+  - `golden_hour` / `sunrise` / `interior` / `dramatic`: high-contrast warm/cool rim vs. fill separation.
+- **3-Layer Spatial Depth:** Every shot includes a **Foreground Occluder** (closer to camera than characters), **Midground Action Plane** (grounded characters + contact shadows + props), and **Background World** (3D buildings, trees, horizon, fog, sky).
 
-## 1. Visual Architecture: High-Detail Stylized 3D Worlds + 2D Stick-Figure Rigs
-- **Stylized 3D Environments (`image-generator` + `Depth-Anything-V2-Small`)**:
-  - Every scene plate uses rich **Unreal Engine 5 / Blender stylized animated film** aesthetics: dramatic painted skies, detailed terrain/foliage/architecture, reflective wet surfaces/puddles, warm rim light vs. cool shadow fill, atmospheric dust/smoke haze, and intentional framing leaving clear ground/floor space for characters.
-  - **Prompt checklist for `image-generator`**:
-    1. `"9:16 vertical (1080x1920 aspect ratio) stylized 3D environment background matching high-detail Blender / Unreal Engine 5 stylized animation lighting"`
-    2. Explicit negative constraints: `"NO characters, NO stick figures, NO humans, NO text or captions"`
-    3. Specific lighting mood (`bright warm daylight`, `vibrant sunrise`, `golden hour`, `dramatic night with warm lanterns`, `warm underground interior bulb`)
-    4. Architectural/surface detail (craters, mud puddles, wooden planks, corrugated walls, cutaway cross-sections, props, atmospheric smoke/beams).
-  - **Time-of-Day Contrast**: Alternate lighting moods across story beats (`daylight` → `sunrise` → `golden_hour` → `night` → `interior` → `dramatic`) to keep visual momentum high.
-- **2D Stick-Figure Characters (`renderer.html`)**:
-  - Crisp **round white cartoon heads** with bold `#111827` outlines, subtle mood-matched ambient tint, articulated 2-joint arms/legs, expressive faces/sweat/steam puffs, and **hero-scale detailed props** (`axe`, `rifle`, `sniper_rifle`, `decoy_pole`, `lantern`, `binoculars`, `mug`).
-  - **Accurate Scale Ratio (CRITICAL):** Inspect every generated `plate_*.jpg` with `read_file` and calibrate character `height` against real-world landmarks in the plate:
-    - **Medium trench / room shot** (wall, ladder, doorframe, desk): a standing human should reach ~80–90% of a 6-ft trench/door height (`height ≈ 5.4–6.5` world units), with shoulders/heads clearing waist-high sandbag parapets (`~1.2m–1.4m`)!
-    - **Wide exterior / tree / building shot**: measure the tree/car/building height in the plate (`~15–20 ft` dead tree -> human is ~28–35% of tree height, `height ≈ 4.0–4.8` world units).
-  - **No Still/Rigid Poses (CRITICAL):** Characters must never stand frozen. Always use lively poses (`talking`, `pointing`, `observing`, `chopping`, `peeking`, `crouching`, `shouting`) AND author an `actions[]` timeline per character so expressions (`neutral -> smug -> shocked -> ducking`) and gestures shift mid-shot with the narration!
-  - Keep character heads in the **middle third (`y ≈ -3.5` to `+1.5` in world units)** so captions (`y = 73%`) never block faces or props.
+## 2. 2D Cel-Shaded Character Rigs
+- **Outlines & Shading:** Charcoal `#141414` outlines, warm-ivory `#FFFDF7` head with crescent shadow (`rgba(0,0,0,0.12)`) and key-light rim highlight.
+- **Costume Detail:** Every outfit renders minimum 3 costume details (collars, ties, badges, pockets, belts/buckles, drawstrings, lapels, pen clips).
+- **Curved Limbs & Micro-Motion:** Quadratic bezier tapered limbs with explicit gripping hands, 100ms anticipation, squash-and-stretch, white motion-smear arcs on fast swings, blinking every `2.5–4s`, and idle weight shift.
+- **12 Swappable Face States:** `neutral`, `smug_side_eye`, `smug_closed_eyes`, `gritting_teeth`, `sweating_nervous`, `shocked_wide`, `angry_yell`, `squint_suspicious`, `happy_laugh`, `shrug_confused`, `anime_locked_in_glint`, `fuming_rage`.
 
-## 2. Camera Choreography & Depth Parallax
-- **Safe Parallax Bounds**: On a `13.5 x 24.0` depth-displaced plate (`depth_scale: 6.5`), keep `camera.pos.z` in `17.5..25.5` and lateral X/Y pans within `±1.2` units so foreground objects shift naturally in 3D parallax without tearing mesh silhouettes.
-- **Continuous Motion**: Avoid static cameras. Every shot uses smooth `push_in`, `pull_out`, gentle pan, or `shake` on impacts.
-- **Shot Pacing & Transitions**:
-  - Align ~65% of cuts to natural **speech pauses** (`audio_analysis.json -> pauses`).
-  - Use `dissolve` (`0.4s–0.6s`) for time jumps or location transitions; use hard `cut` for sudden reveals, gunfire, or reaction punchlines.
+## 3. Camera Choreography Grammar
+- **Max Static Hold:** `<= 2.5s` (`2.2–3.5s` average beat).
+- **6 Camera Moves:** `CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC` (`45°–120°`), `CUTAWAY_PEDESTAL`, `ACTION_TRACK`, `IMPACT_SHAKE` (`150ms` damped spring).
 
-## 3. Comic / Anime Overlays & 3D Particles
-- **`particles[]`**: `wood_chips` (repeating on chop cadence), `debris` (bursting on impacts/explosions), `sparks`.
-- **`fx[]`** (supports `{ "kind": "...", "at": <sec>, "pos": [u, v] }` for exact-frame sync!):
-  - `sun_vignette`: subtle cinematic edge framing.
-  - `speed_lines`: radial motion lines on high-energy/climax shots.
-  - `electric_focus`: crackling cyan lightning + glowing blue eye (`focus` expression).
-  - `shockwave_shatter` + `muzzle_flash`: radial shatter cracks + burst flash locked to gunfire/impact timestamps.
-
-## 4. Subtitles / Captions
-- **Cadence**: **1–2 short words per beat** (`0.2s–0.7s` each), pre-chunked by `analyze_audio.py`.
-- **Look**: Centered lower-middle (`y = 73%`), `Impact` / `Arial Black` `86–96px`, `#FFFFFF` fill, thick `#000000` outer stroke (`18px`), subtle drop shadow, elastic `pop` bounce on high-RMS emphasis words, `#FF8C1A` keyword highlight.
-
-## 5. Sound Design & Audio Mix (`-16 LUFS` target)
-- **Narration**: High-passed at `75 Hz`, normalized cleanly on top of the mix.
-- **Music Bed (`120 BPM`, F major / D minor)**: Subtle cinematic storytelling underscore (`music_gain ~0.24`), automatically sidechain-ducked under narration.
-- **SFX Sync**: Pair visual actions (`chop`, `gunshot`, `shatter`, `cannon_boom`, `bullet_whiz`, `electric_spark`, `steam_hiss`) and UI beats (`pop`, `click`, `ding`, `whoosh`, `zoom_riser`) to exact frame timestamps.
+## 4. Subtitles (`1080x1920`) & Audio Stack
+- **Captions:** Strictly **1–3 words**, zero gaps while speaking, locked at **`Y = 74%–78%`** (`75.5%`), heavy geometric sans-serif, `#FFFFFF` fill, `14px` `#141414` stroke, soft drop shadow, `0.88 → 1.04 → 1.0` `80ms` entry scale-pop.
+- **Audio:** Silences `> 0.20s` trimmed (`2.6–3.0 wps`), `-14 LUFS` compressed VO, 4-stage dynamic music bed (`setup` / `conflict` / `climax` / `reveal`) ducked `-18 to -22 dB`, synced foley on every cut/action/step/gag, and end-frame padding `>= last_word_end + 0.6s`.

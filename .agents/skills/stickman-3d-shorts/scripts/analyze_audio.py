@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyze a single narration audio file into word timestamps, pauses, and 1-2 word caption beats."""
+"""Analyze narration audio: trim long silences, force-align word timestamps, and build zero-gap 1-3 word captions."""
 
 import argparse
 import json
@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -31,22 +32,88 @@ def decode_audio_ffmpeg(audio_path: str, sample_rate: int = 16000) -> np.ndarray
     if proc.returncode != 0 or not proc.stdout:
         stderr = proc.stderr.decode("utf-8", errors="replace")
         raise RuntimeError(f"ffmpeg failed to decode '{audio_path}': {stderr}")
+    return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def trim_dead_silences(
+    audio_path: str,
+    paced_wav_out: str,
+    max_silence: float = 0.20,
+    keep_silence: float = 0.14,
+    sr_out: int = 48000,
+) -> float:
+    """Trim dead silences longer than max_silence while preserving natural breath cadence."""
+    cmd = [
+        "ffmpeg", "-v", "error", "-i", audio_path,
+        "-ac", "1", "-ar", str(sr_out),
+        "-f", "s16le", "pipe:1",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, check=True)
     pcm = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
-    return pcm
+
+    # 20ms frame RMS energy detection
+    hop = int(0.02 * sr_out)
+    n_frames = len(pcm) // hop
+    frames = pcm[: n_frames * hop].reshape(n_frames, hop)
+    rms = np.sqrt(np.mean(frames ** 2, axis=1))
+    thresh = max(0.008, float(np.percentile(rms, 85)) * 0.06)
+    active = rms > thresh
+
+    # Dilate active regions by +/- 60ms so word tails & plosives are never clipped
+    pad_f = 3
+    dilated = active.copy()
+    for shift in range(1, pad_f + 1):
+        dilated[shift:] |= active[:-shift]
+        dilated[:-shift] |= active[shift:]
+
+    # Build spliced audio keeping at most keep_silence frames in any gap > max_silence
+    max_sil_frames = max(1, int(max_silence / 0.02))
+    keep_sil_frames = max(1, int(keep_silence / 0.02))
+    chunks: list[np.ndarray] = []
+    i = 0
+    while i < n_frames:
+        if dilated[i]:
+            j = i
+            while j < n_frames and dilated[j]:
+                j += 1
+            chunks.append(pcm[i * hop : j * hop])
+            i = j
+        else:
+            j = i
+            while j < n_frames and not dilated[j]:
+                j += 1
+            sil_len = j - i
+            is_edge = (i == 0 or j == n_frames)
+            take = min(sil_len, 4 if is_edge else (keep_sil_frames if sil_len > max_sil_frames else sil_len))
+            # Crossfade splice edges slightly (5ms)
+            seg = pcm[i * hop : (i + take) * hop].copy()
+            if sil_len > max_sil_frames and not is_edge:
+                xf = min(int(0.006 * sr_out), len(seg) // 2)
+                if xf > 0:
+                    seg[:xf] *= np.linspace(1.0, 0.25, xf, dtype=np.float32)
+                    seg[-xf:] *= np.linspace(0.25, 1.0, xf, dtype=np.float32)
+            chunks.append(seg)
+            i = j
+
+    paced = np.concatenate(chunks) if chunks else pcm
+    Path(paced_wav_out).parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(paced_wav_out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr_out)
+        w.writeframes((np.clip(paced, -0.99, 0.99) * 32767.0).astype(np.int16).tobytes())
+    return round(len(paced) / sr_out, 3)
 
 
 def compute_window_rms(audio: np.ndarray, sr: int, start: float, end: float) -> float:
-    """Compute RMS amplitude of audio between start and end seconds."""
     i0 = max(0, int(start * sr))
     i1 = min(len(audio), max(i0 + 1, int(end * sr)))
     seg = audio[i0:i1]
-    if len(seg) == 0:
-        return 0.0
-    return float(np.sqrt(np.mean(seg ** 2)))
+    return float(np.sqrt(np.mean(seg ** 2))) if len(seg) else 0.0
 
 
 def build_caption_beats(words: list[dict[str, Any]], median_rms: float) -> list[dict[str, Any]]:
-    """Group word timestamps into punchy 1-2 word caption beats matching reference cadence."""
+    """Group words into strictly 1-3 word zero-gap caption cues."""
     captions: list[dict[str, Any]] = []
     i = 0
     cid = 1
@@ -61,23 +128,21 @@ def build_caption_beats(words: list[dict[str, Any]], median_rms: float) -> list[
         clean0 = re.sub(r"[^a-zA-Z0-9']", "", text0).lower()
         ends_clause = bool(re.search(r"[.!?,;:—]$", text0))
 
-        # Group 2 (or rarely 3) short words if no clause break and combined length <= 15 chars
+        # Group up to 3 words (or 16 chars) cleanly when not crossing a clause end
         if not ends_clause and i + 1 < len(words):
             w1 = words[i + 1]
             text1 = w1["word"].strip()
-            gap = w1["start"] - w0["end"]
             combined = f"{text0} {text1}"
-            if gap < 0.25 and (len(combined) <= 14 or clean0 in SHORT_JOINERS):
+            if (w1["start"] - w0["end"]) < 0.35 and (len(combined) <= 16 or clean0 in SHORT_JOINERS):
                 group.append(w1)
-                # Optionally attach a third short word if first two were tiny joiners
                 if (
-                    len(combined) <= 8
+                    len(combined) <= 10
                     and not re.search(r"[.!?,;:—]$", text1)
                     and i + 2 < len(words)
                 ):
                     w2 = words[i + 2]
                     text2 = w2["word"].strip()
-                    if (w2["start"] - w1["end"]) < 0.2 and len(f"{combined} {text2}") <= 15:
+                    if (w2["start"] - w1["end"]) < 0.25 and len(f"{combined} {text2}") <= 17:
                         group.append(w2)
 
         phrase = " ".join(w["word"].strip() for w in group).strip()
@@ -85,10 +150,9 @@ def build_caption_beats(words: list[dict[str, Any]], median_rms: float) -> list[
         end = round(max(group[-1]["end"], start + 0.14), 3)
         peak_rms = max(w["rms"] for w in group)
 
-        # Emphasis classification driven by vocal energy & punctuation
         emphasis = "normal"
         highlight_word = None
-        if peak_rms > median_rms * 1.45 and len(phrase) <= 14:
+        if peak_rms > median_rms * 1.42 and len(phrase) <= 15:
             emphasis = "pop"
         elif re.search(r"[!?]$", phrase):
             emphasis = "highlight"
@@ -112,17 +176,20 @@ def build_caption_beats(words: list[dict[str, Any]], median_rms: float) -> list[
         cid += 1
         i += len(group)
 
-    # Extend each caption slightly up to next caption start (max +0.08s) to prevent flicker
+    # Zero-gaps rule: bridge any <= 0.45s gap between adjacent cues while narrator speaks
     for idx in range(len(captions) - 1):
         gap = captions[idx + 1]["start"] - captions[idx]["end"]
-        if 0.0 < gap <= 0.10:
+        if 0.0 < gap <= 0.45:
             captions[idx]["end"] = captions[idx + 1]["start"]
+
+    # Hold final cue slightly cleanly before end pad
+    if captions:
+        captions[-1]["end"] = round(captions[-1]["end"] + 0.25, 3)
 
     return captions
 
 
-def detect_pauses(words: list[dict[str, Any]], duration: float, min_pause: float = 0.22) -> list[dict[str, float]]:
-    """Find natural breath/sentence pauses between words for clean shot cuts."""
+def detect_pauses(words: list[dict[str, Any]], duration: float, min_pause: float = 0.12) -> list[dict[str, float]]:
     pauses: list[dict[str, float]] = []
     for idx in range(len(words) - 1):
         gap = words[idx + 1]["start"] - words[idx]["end"]
@@ -143,11 +210,22 @@ def detect_pauses(words: list[dict[str, Any]], duration: float, min_pause: float
     return pauses
 
 
-def analyze(audio_path: str, model_size: str = "tiny.en", language: str | None = None) -> dict[str, Any]:
-    """Run full audio transcription, energy analysis, pause detection, and caption chunking."""
+def analyze(
+    audio_path: str,
+    model_size: str = "base.en",
+    language: str | None = None,
+    trim_silences: bool = True,
+    paced_wav_out: str | None = None,
+) -> dict[str, Any]:
+    active_audio = audio_path
+    if trim_silences:
+        out_paced = paced_wav_out or str(Path(audio_path).with_name("vo_paced.wav"))
+        trim_dead_silences(audio_path, out_paced, max_silence=0.20, keep_silence=0.14)
+        active_audio = out_paced
+
     sr = 16000
-    audio = decode_audio_ffmpeg(audio_path, sample_rate=sr)
-    duration = round(len(audio) / sr, 3)
+    audio = decode_audio_ffmpeg(active_audio, sample_rate=sr)
+    raw_duration = round(len(audio) / sr, 3)
 
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     model = WhisperModel(model_size, device="cpu", compute_type="int8")
@@ -185,23 +263,27 @@ def analyze(audio_path: str, model_size: str = "tiny.en", language: str | None =
     median_rms = float(np.median(rms_values)) if rms_values else 0.05
 
     captions = build_caption_beats(all_words, median_rms)
-    pauses = detect_pauses(all_words, duration)
+    last_word_end = max((w["end"] for w in all_words), default=raw_duration)
+    # End-Frame Padding Guardrail: max(last_word_end + 0.6s, audio_duration)
+    padded_duration = round(max(last_word_end + 0.60, raw_duration), 3)
+    pauses = detect_pauses(all_words, padded_duration)
+    wps = round(len(all_words) / max(0.1, last_word_end), 2)
 
-    # Suggest natural shot boundaries (~3s to ~7s per shot, aligned to pauses)
+    # Suggest crisp 2.2-3.5s beat cuts aligned to pauses/clause endings
     shot_boundaries = [0.0]
-    for p in pauses:
-        if p["mid"] - shot_boundaries[-1] >= 2.8:
-            shot_boundaries.append(p["mid"])
-    if duration - shot_boundaries[-1] < 1.5 and len(shot_boundaries) > 1:
-        shot_boundaries[-1] = duration
+    for seg in segments:
+        if seg["end"] - shot_boundaries[-1] >= 2.1:
+            shot_boundaries.append(round(seg["end"] + 0.04, 3))
+    if padded_duration - shot_boundaries[-1] < 1.2 and len(shot_boundaries) > 1:
+        shot_boundaries[-1] = padded_duration
     else:
-        shot_boundaries.append(duration)
+        shot_boundaries.append(padded_duration)
 
     suggested_shots = []
     for i in range(len(shot_boundaries) - 1):
         s0, s1 = shot_boundaries[i], shot_boundaries[i + 1]
         seg_text = " ".join(
-            w["word"] for w in all_words if w["start"] >= s0 - 0.05 and w["end"] <= s1 + 0.05
+            w["word"] for w in all_words if w["start"] >= s0 - 0.06 and w["end"] <= s1 + 0.06
         ).strip()
         suggested_shots.append({
             "shot_index": i + 1,
@@ -213,7 +295,10 @@ def analyze(audio_path: str, model_size: str = "tiny.en", language: str | None =
 
     return {
         "source_audio": str(Path(audio_path).resolve()),
-        "duration": duration,
+        "paced_audio": str(Path(active_audio).resolve()),
+        "duration": padded_duration,
+        "last_word_end_time": round(last_word_end, 3),
+        "words_per_second": wps,
         "language": getattr(info, "language", language or "en"),
         "full_transcript": " ".join(s["text"] for s in segments).strip(),
         "median_vocal_rms": round(median_rms, 4),
@@ -228,17 +313,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Analyze narration audio for stickman-3d-shorts.")
     parser.add_argument("--audio", required=True, help="Path to input narration audio file.")
     parser.add_argument("--out", required=True, help="Output JSON path.")
-    parser.add_argument("--model", default="tiny.en", help="Whisper model size (default: tiny.en).")
-    parser.add_argument("--lang", default=None, help="Optional language code (e.g. en, hi, es).")
+    parser.add_argument("--model", default="base.en", help="Whisper model size (default: base.en).")
+    parser.add_argument("--lang", default=None, help="Optional language code.")
+    parser.add_argument("--no-trim", action="store_true", help="Disable automatic >0.20s dead-silence trimming.")
     args = parser.parse_args()
 
-    result = analyze(args.audio, model_size=args.model, language=args.lang)
     out_path = Path(args.out)
+    paced_wav = str(out_path.parent / "vo_paced.wav")
+    result = analyze(
+        args.audio,
+        model_size=args.model,
+        language=args.lang,
+        trim_silences=not args.no_trim,
+        paced_wav_out=paced_wav,
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     print(
-        f"Analyzed {result['duration']:.2f}s | {len(result['segments'])} segments | "
-        f"{len(result['captions'])} caption beats | {len(result['suggested_shots'])} suggested shots -> {out_path}"
+        f"Analyzed {result['duration']:.2f}s ({result['words_per_second']} wps) | "
+        f"{len(result['segments'])} segments | {len(result['captions'])} cues | "
+        f"{len(result['suggested_shots'])} shots -> {out_path}"
     )
     return 0
 

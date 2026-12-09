@@ -97,7 +97,13 @@ async function main() {
   const captionsData = args.captions ? JSON.parse(fs.readFileSync(args.captions, 'utf-8')) : { captions: [] };
   const captions = captionsData.captions || storyboard.captions || [];
 
-  const duration = Number(storyboard.duration || captionsData.duration || 10);
+  const lastWordEnd = Number(captionsData.last_word_end_time || 0);
+  const lastShotEnd = Math.max(...(storyboard.shots || []).map((s) => Number(s.end || 0)), 0);
+  const duration = Math.max(
+    lastWordEnd > 0 ? lastWordEnd + 0.6 : 0,
+    lastShotEnd,
+    Number(storyboard.duration || captionsData.duration || 10)
+  );
   const totalFrames = Math.max(1, Math.ceil(duration * fps));
 
   const outPath = path.resolve(args.out);
