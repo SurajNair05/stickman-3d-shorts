@@ -8,6 +8,10 @@ Turn **a single narration audio file** into a finished `1080x1920` (`9:16`, `30 
 
 ## Features
 
+- **Pre-Production Script Analysis & Visual Scene Planning (`references/scene-planning.md`)**
+  - Before generating any image plates or rendering, thoroughly decomposes the full narration script into narrative beats (`hook` → `context` → `info` → `proof` → `turn` → `climax` → `payoff`).
+  - Produces a complete `scene_plan.md` blueprint containing a Cast & Prop Continuity Bible, unique 3D scene plate & cutaway prompts, alternating time-of-day lighting moods, camera moves, landmark-scaled character blocking with mid-shot `actions[]`, and synced foley/UI SFX cues.
+
 - **Single-Audio-File Workflow (`analyze_audio.py`)**
   - Decodes any audio format (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.aac`, `.flac`) via `ffmpeg`.
   - Runs local `faster-whisper` transcription with word-level timestamps (`word_timestamps=True`).
@@ -51,6 +55,7 @@ Turn **a single narration audio file** into a finished `1080x1920` (`9:16`, `30 
 │   ├── renderer.html               # Three.js 3D depth stage + 2D stickman rig + FX + captions
 │   └── render_video.mjs            # Headless Chrome -> FFmpeg frame-accurate renderer
 ├── references/
+│   ├── scene-planning.md           # Pre-production script breakdown & visual planning protocol
 │   ├── style-bible.md              # Visual, scale-calibration, pacing & audio guidelines
 │   └── storyboard-schema.md        # Full JSON schema & supported enums
 └── scripts/
@@ -101,7 +106,8 @@ Clone this repository and open it as your Antigravity workspace (Antigravity aut
 2. Upload or provide the path to a **single narration audio file** (`.mp3`, `.wav`, `.m4a`, etc.) and ask Antigravity to create a stickman 3D Short from it (for example: *"Use stickman-3d-shorts to make a video from `narration.mp3`"*).
 3. Antigravity will automatically:
    - Analyze your narration audio and word timestamps (`analyze_audio.py`)
-   - Generate stylized 3D scene plates matching each story beat (`image-generator`)
+   - Thoroughly analyze the script and plan every shot, cast continuity, lighting mood, camera move, acting beat, and SFX cue in `scene_plan.md` before generating visuals
+   - Generate stylized 3D scene plates matching each planned scene (`image-generator`)
    - Compute 3D depth maps & coordinate guides (`prepare_scene_plates.py`)
    - Author `storyboard.json` with calibrated character ratios, mid-shot `actions[]`, 3D props, particles, and SFX
    - Synthesize SFX + ducked 120 BPM music (`generate_audio_mix.py`)
