@@ -6,9 +6,9 @@
 
 ## 1. Script, Beat Pacing & Music Arc
 Read `output/<project>/audio_analysis.json` (`full_transcript`, `segments`, `pauses`, `captions`):
-1. **Beat Segmentation (`2.2–3.5s` avg):** Split the **untouched Gemini TTS** narration into fast visual beats aligned to spoken clauses and pauses. **Never alter or truncate spoken words, and never hold a static shot or motionless camera for more than `2.5s`.**
-2. **4-Stage Dynamic Music Arc:** Tag every shot with `music_mood`: `"setup"` → `"conflict"` → `"climax"` → `"reveal"`. `generate_audio_mix.py` automatically inserts a subtle pre-climax breath/drop before `"climax"` and lifts cleanly during pauses and the `0.6s` outro tail.
-3. **Visual Metaphors & Gags (`2–3/min`):** Replace literal/dry narration stretches with exaggerated visual gags, 3D cutaways, `anime_locked_in_glint` focus moments, or `fuming_rage` steam bursts.
+1. **Beat Segmentation (`<= 3.0s` hard max per shot):** Split the **untouched Gemini TTS** narration into `12–16` fast distinct visual beats (`Wide -> Medium -> Insert -> Reaction`, never reusing exact camera framing) aligned to spoken clauses. **Never alter or truncate spoken words, keep characters inside `X = 18%–82%`, and never repeat one angle unchanged.**
+2. **3-Phase Contrasting Music Arc:** Tag every shot with `music_mood`: `"setup"` (Setup Groove) → `"conflict"` / `"climax"` (Dark Mystery / Tension Pad with brief `0.3s` pre-climax drop) → `"reveal"` (Light Comedic Bounce + `0.6s` outro lift).
+3. **Visual Metaphors, Flashbacks & Gags (`>= 2` per 35s):** Add `sepia_flashback` vignettes for past events, close-up evidence inserts with `badge_tag`, or `stamp_overlay` verdict slams on legal/punchline beats.
 
 ---
 

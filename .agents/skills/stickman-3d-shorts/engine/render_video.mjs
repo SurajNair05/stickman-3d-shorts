@@ -67,6 +67,19 @@ function startStaticServer(rootDir) {
         fs.createReadStream(resolved).pipe(res);
         return;
       }
+      if (urlPath.startsWith('/assets/')) {
+        const assetFile = path.resolve(__dirname, '..', urlPath.replace(/^\/+/, ''));
+        if (!assetFile.startsWith(path.resolve(__dirname, '..', 'assets')) || !fs.existsSync(assetFile)) {
+          res.writeHead(404);
+          res.end('Asset not found');
+          return;
+        }
+        const ext = path.extname(assetFile).toLowerCase();
+        const aMime = { '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.wav': 'audio/wav', '.png': 'image/png', '.jpg': 'image/jpeg' };
+        res.writeHead(200, { 'Content-Type': aMime[ext] || 'application/octet-stream' });
+        fs.createReadStream(assetFile).pipe(res);
+        return;
+      }
       const rel = urlPath === '/' ? 'renderer.html' : urlPath.replace(/^\/+/, '');
       const fullPath = path.resolve(rootDir, rel);
       if (!fullPath.startsWith(path.resolve(rootDir)) || !fs.existsSync(fullPath)) {

@@ -38,10 +38,10 @@ python ".agents/skills/stickman-3d-shorts/scripts/analyze_audio.py" `
 ### 2. Analyze Script & Plan All Visuals + SFX (`scene_plan.md`)
 **Do NOT write `storyboard.json` or render before completing this step.**
 Read `output/<project>/audio_analysis.json` and follow [scene-planning.md](./references/scene-planning.md) and [style-bible.md](./references/style-bible.md) to write `output/<project>/scene_plan.md`:
-- Break the narration into **`2.2–3.5s` visual beats** synced to spoken clauses (`max static hold <= 2.5s`) tagged `setup → conflict → climax → reveal`.
-- Lock **Cast & Costume Continuity** (`>= 3` costume details per character, charcoal `#141414` outlines, warm-ivory `#F2EFE6` cel heads, 12 expressions).
-- Plan **3-Layer Spatial Depth** (Foreground Occluder + Midground Action + Background World), **Perspective Lock** along `-Z`, and **>= 5 Camera Grammar moves per 60s** (`CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC`, `CUTAWAY_PEDESTAL`, `ACTION_TRACK`, `IMPACT_SHAKE`).
-- Plan **frame-accurate SFX triggers** on EVERY major visual event (camera cuts/whip-pans -> `whoosh`/`whoosh_fast`, impacts/landings/slams -> `thud`/`slam`/`car_crash`, pops/gestures -> `pop`/`boing_gag`, mechanical slides/latches -> `mech_slide`/`click`/`flashlight_click`, pre-climax suspense -> `zoom_riser`/`spooky_chord`, reveals -> `ding`).
+- Break the narration into **`<= 3.0s` hard-max beats** (`12–16` distinct shots per 35s, cutting Wide -> Medium -> Insert -> Reaction) synced to spoken clauses (`max static hold <= 2.5s`) tagged `setup → conflict → climax → reveal`.
+- Lock **Cast & Costume Continuity** (`>= 3` costume details per character, charcoal `#141414` outlines, warm-ivory `#F2EFE6` cel heads, active characters strictly inside `X = 18%–82%` safe bounds, 12 expressions matching each sentence's emotional intent).
+- Plan **3-Layer Spatial Depth** (`>= 4–6` props per room, matte/toon surfaces + `#141414` 3D edge outlines, beveled cars with cabin glass drivers & spinning wheels), **Perspective Lock** along `-Z`, and **>= 5 Camera Grammar moves per 60s** (`CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC`, `CUTAWAY_PEDESTAL`, `ACTION_TRACK`, `IMPACT_SHAKE`) with **ZERO repeated angles**.
+- Plan **>= 2 stylistic shifts/visual gags per 35s** (`sepia_flashback`, `badge_tag`, `stamp_overlay`, close-up evidence inserts) and **event-matched CC0 Foley SFX** (do NOT spam generic whooshes on every cut — use car screech/crash, trunk latch, camera/magnifying click, legal stamp slam).
 - If the story needs an environment or hero prop not yet in [renderer.html](./engine/renderer.html), add it to `buildEnvironment` / `buildProp` first.
 
 ### 3. Author `storyboard.json`
@@ -59,7 +59,7 @@ python ".agents/skills/stickman-3d-shorts/scripts/generate_audio_mix.py" `
 This mixes:
 - Untouched Gemini TTS VO centered at `-14 LUFS`
 - Curated CC0 Foley `.wav` samples from `./assets/sfx/` with organic pitch (`±5%`) & gain (`±1.5 dB`) variation (falling back to filtered/layered synthesis with zero raw sine-wave beeps), kept punchy around `-8 to -14 dB` peak
-- 4-stage evolving music (`setup → conflict → pre-climax drop → climax → reveal + 0.6s outro tail lift`) smoothly sidechain-ducked `-18 to -22 dB` beneath speech
+- 3 distinct contrasting music phases (`Setup Groove → Dark Mystery/Tension Pad after pre-climax drop → Light Comedic Reveal + 0.6s outro tail lift`) smoothly sidechain-ducked `-18 to -22 dB` beneath speech
 
 ### 5. Pre-Render Verification (6s Test) & Full Render
 1. **Quick 6-second smoke test:**

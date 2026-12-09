@@ -2,7 +2,10 @@
 
 ## 1. Unified 3D World Aesthetic (Anti-Clash Rules)
 - **Banned:** Photorealistic stock/AI backgrounds, raw unshaded flat rectangles, uniform 1px–2px thin strokes, pure `#000000` or pure `#FFFFFF` unshaded fills.
-- **Stylized 3D Geometry:** Low-poly beveled 3D environments rendered with `MeshToonMaterial` + procedural painterly roughness/noise textures, paired with `MeshPhysicalMaterial` specular surfaces (wet puddles, polished wood, lab tile, metal, glass).
+- **Outlines & Shading:** Crisp `#141414` cartoon ink outlines on BOTH 2D characters and 3D hero props (`EdgesGeometry`), `MeshToonMaterial` + matte roughness `>= 0.85` (zero plastic specular glare blobs on floors, walls, cars, or skeletons). Local `.glb` props supported under `assets/models/`.
+- **Cars & Traffic Signals:** Beveled outlined cars with translucent tinted glass and seated drivers physically inside the cabin (never exterior door stickers), spinning wheels, and 3-lamp circular traffic signals.
+- **Rooms & Safe Framing:** At least 4–6 recognizable props per room (`rug`, `baseboards`, `shelves`, `boxes`, `bags`, `lightbox`, `plants`) and active characters kept inside `X = 18%–82%` safe area.
+- **Visual Gags & Flashbacks:** Use `sepia_flashback`, `badge_tag`, and slanted `stamp_overlay` beats (`>= 2` per 35s) alongside varied angles (`<= 3.0s` hard max shot duration, never repeating exact camera framing).
 - **Warm-vs-Cool Palettes:**
   - `daylight`: golden key (`#F5C27A`) vs. slate blue sky (`#3A66B8`)
   - `night`: moonlit indigo (`#1E2842`) vs. warm lantern/streetlight amber (`#FF9B3D`)
@@ -16,7 +19,7 @@
 - **12 Swappable Face States:** `neutral`, `smug_side_eye`, `smug_closed_eyes`, `gritting_teeth`, `sweating_nervous`, `shocked_wide`, `angry_yell`, `squint_suspicious`, `happy_laugh`, `shrug_confused`, `anime_locked_in_glint`, `fuming_rage`.
 
 ## 3. Camera Choreography Grammar
-- **Max Static Hold:** `<= 2.5s` (`2.2–3.5s` average beat).
+- **Max Static Hold & Shot Limit:** `<= 2.5s` static camera hold, **hard `<= 3.0s` max shot duration** (`12–16` distinct shots/angles per 35s, cutting Wide -> Medium -> Insert -> Reaction with zero reused angles).
 - **6 Camera Moves:** `CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC` (`45°–120°`), `CUTAWAY_PEDESTAL`, `ACTION_TRACK`, `IMPACT_SHAKE` (`150ms` damped spring).
 
 ## 4. Subtitles (`1080x1920`) & Audio Stack

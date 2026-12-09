@@ -302,48 +302,91 @@ def synth_dynamic_music(
         bar = (s // 16) % len(chords)
         bass_f, arp = chords[bar]
 
-        # Warm filtered marimba-like mallet / synth plucks (soft harmonics, zero bare sine beeps)
-        play_arp = (s % 2 == 0) if stage in ("setup", "reveal") else True
-        if play_arp:
-            note_f = arp[(s // (2 if stage in ("setup", "reveal") else 1)) % len(arp)]
-            dur_n = min(0.28, duration - t0)
-            ln = int(dur_n * SR)
-            if ln > 16:
-                lt = np.arange(ln, dtype=np.float64) / SR
-                tri = 2.0 * np.abs(2.0 * ((note_f * lt) % 1.0) - 1.0) - 1.0
-                warm_harm = 0.35 * np.sin(2.0 * np.pi * (note_f * 0.5) * lt)
-                env = np.exp(-lt * (13.0 if stage == "climax" else 9.5)) * np.minimum(1.0, lt / 0.008)
-                pluck = butter_filter((tri * 0.55 + warm_harm) * env, "lowpass", 1800.0 if stage == "setup" else 2800.0, order=2)
-                amp = 0.24 if stage in ("climax", "conflict") else 0.19
-                pan = 0.5 + 0.26 * np.sin(s * 0.7)
-                left[i0 : i0 + ln] += pluck * (1.0 - pan) * amp
-                right[i0 : i0 + ln] += pluck * pan * amp
+        if stage == "setup":
+            # Phase 1: Warm Investigative Setup Groove (syncopated sparse marimba + upright bass + brushed groove)
+            if (s % 16) in (0, 3, 6, 10, 12):
+                note_f = arp[((s % 16) // 3) % len(arp)]
+                dur_n = min(0.30, duration - t0)
+                ln = int(dur_n * SR)
+                if ln > 16:
+                    lt = np.arange(ln, dtype=np.float64) / SR
+                    tri = 2.0 * np.abs(2.0 * ((note_f * lt) % 1.0) - 1.0) - 1.0
+                    env = np.exp(-lt * 8.5) * np.minimum(1.0, lt / 0.008)
+                    pluck = butter_filter((tri * 0.55 + 0.35 * np.sin(2.0 * np.pi * (note_f * 0.5) * lt)) * env, "lowpass", 1600.0, order=2)
+                    pan = 0.5 + 0.22 * np.sin(s * 0.8)
+                    left[i0 : i0 + ln] += pluck * (1.0 - pan) * 0.20
+                    right[i0 : i0 + ln] += pluck * pan * 0.20
+            if s % 8 == 0:
+                dur_b = min(beat_sec * 1.4, duration - t0)
+                lb = int(dur_b * SR)
+                if lb > 16:
+                    bt = np.arange(lb, dtype=np.float64) / SR
+                    bass = butter_filter(np.sin(2 * np.pi * (bass_f * 0.5) * bt) * np.exp(-bt * 2.8) * np.minimum(1.0, bt / 0.015), "lowpass", 360.0, order=2)
+                    left[i0 : i0 + lb] += bass * 0.24
+                    right[i0 : i0 + lb] += bass * 0.24
+            if s % 4 == 2:
+                t_len = min(int(0.04 * SR), n_samples - i0)
+                if t_len > 12:
+                    tt = np.arange(t_len, dtype=np.float64) / SR
+                    brush = butter_filter(rng.standard_normal(t_len), "bandpass", (2200.0, 5200.0), order=2) * np.exp(-tt * 75.0)
+                    left[i0 : i0 + t_len] += brush * 0.04
+                    right[i0 : i0 + t_len] += brush * 0.04
 
-        # Warm sustained bass pulse on downbeats / 8ths
-        bass_hit = (s % 8 == 0) if stage in ("setup", "reveal") else (s % 4 == 0)
-        if bass_hit:
-            dur_b = min(beat_sec * (1.7 if stage in ("setup", "reveal") else 0.95), duration - t0)
-            lb = int(dur_b * SR)
-            if lb > 16:
-                bt = np.arange(lb, dtype=np.float64) / SR
-                raw_b = (
-                    0.75 * np.sin(2 * np.pi * (bass_f * 0.5) * bt)
-                    + 0.25 * (2.0 * np.abs(2.0 * (((bass_f * 0.5) * bt) % 1.0) - 1.0) - 1.0)
-                )
-                bass = butter_filter(raw_b * np.exp(-bt * (2.2 if stage == "setup" else 3.6)) * np.minimum(1.0, bt / 0.015), "lowpass", 420.0, order=2)
-                b_amp = 0.28 if stage in ("conflict", "climax") else 0.18
-                left[i0 : i0 + lb] += bass * b_amp
-                right[i0 : i0 + lb] += bass * b_amp
+        elif stage in ("conflict", "climax"):
+            # Phase 2: Dark Mystery / Tension Pad (sustained minor swells + deep heartbeat sub-pulse, NO pizzicato loop!)
+            if s % 16 == 0:
+                dur_p = min(beat_sec * 3.8, duration - t0)
+                lp = int(dur_p * SR)
+                if lp > 32:
+                    pt = np.arange(lp, dtype=np.float64) / SR
+                    swell = np.sin(np.pi * np.clip(pt / max(0.2, dur_p), 0.0, 1.0)) ** 0.7
+                    det = 1.004 if stage == "climax" else 1.002
+                    pad = (
+                        0.38 * np.sin(2 * np.pi * bass_f * pt)
+                        + 0.28 * signal.sawtooth(2 * np.pi * (arp[0] * 0.5) * pt)
+                        + 0.24 * signal.sawtooth(2 * np.pi * (arp[1] * 0.5 * det) * pt)
+                    )
+                    cutoff = 1150.0 if stage == "climax" else 760.0
+                    pad_f = butter_filter(pad * swell, "lowpass", cutoff, order=2)
+                    amp_p = 0.22 if stage == "climax" else 0.17
+                    left[i0 : i0 + lp] += pad_f * amp_p
+                    right[i0 : i0 + lp] += pad_f * amp_p
+            hb_hit = (s % 4 == 0) if stage == "climax" else (s % 8 == 0)
+            if hb_hit:
+                dur_h = min(0.24, duration - t0)
+                lh = int(dur_h * SR)
+                if lh > 16:
+                    ht = np.arange(lh, dtype=np.float64) / SR
+                    sub = np.sin(2 * np.pi * np.cumsum(92.0 * np.exp(-ht * 16.0) + 42.0) / SR) * np.exp(-ht * 11.0)
+                    h_amp = 0.34 if stage == "climax" else 0.26
+                    left[i0 : i0 + lh] += sub * h_amp
+                    right[i0 : i0 + lh] += sub * h_amp
 
-        # Filtered brushed shaker/snare pulse during conflict & climax (filtered noise burst, NO sine tick)
-        if stage in ("conflict", "climax") and s % 2 == 1:
-            t_len = min(int(0.045 * SR), n_samples - i0)
-            if t_len > 12:
-                tt = np.arange(t_len, dtype=np.float64) / SR
-                shaker = butter_filter(rng.standard_normal(t_len), "bandpass", (2400.0, 6400.0), order=2) * np.exp(-tt * 72.0)
-                p_amp = 0.09 if stage == "climax" else 0.055
-                left[i0 : i0 + t_len] += shaker * p_amp
-                right[i0 : i0 + t_len] += shaker * p_amp
+        else:
+            # Phase 3: Light Comedic Reveal (jaunty bouncy major bass + warm Rhodes triad stabs!)
+            if (s % 8) in (0, 3, 6):
+                dur_c = min(0.32, duration - t0)
+                lc = int(dur_c * SR)
+                if lc > 16:
+                    ct = np.arange(lc, dtype=np.float64) / SR
+                    triad = (
+                        0.40 * np.sin(2 * np.pi * arp[0] * ct)
+                        + 0.32 * np.sin(2 * np.pi * arp[1] * ct)
+                        + 0.28 * np.sin(2 * np.pi * arp[2] * ct)
+                    )
+                    c_env = np.exp(-ct * 7.2) * np.minimum(1.0, ct / 0.01)
+                    stab = butter_filter(triad * c_env, "lowpass", 2200.0, order=2)
+                    left[i0 : i0 + lc] += stab * 0.16
+                    right[i0 : i0 + lc] += stab * 0.18
+            if s % 4 == 0:
+                b_note = bass_f * (0.75 if (s % 8 == 4) else 0.5)
+                dur_b = min(beat_sec * 0.85, duration - t0)
+                lb = int(dur_b * SR)
+                if lb > 16:
+                    bt = np.arange(lb, dtype=np.float64) / SR
+                    bass = butter_filter(np.sin(2 * np.pi * b_note * bt) * np.exp(-bt * 4.5) * np.minimum(1.0, bt / 0.012), "lowpass", 420.0, order=2)
+                    left[i0 : i0 + lb] += bass * 0.20
+                    right[i0 : i0 + lb] += bass * 0.20
 
     # Outro lift + gentle resolve swell in closing tail (>= last_word_end)
     tail_i0 = min(n_samples - 1, max(0, int(last_word_end * SR)))
