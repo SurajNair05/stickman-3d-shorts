@@ -9,6 +9,7 @@ output/
 .env.*
 *.mp4
 *.wav
+!.agents/skills/stickman-3d-shorts/assets/sfx/*.wav
 *.mp3
 *.m4a
 *.aac
