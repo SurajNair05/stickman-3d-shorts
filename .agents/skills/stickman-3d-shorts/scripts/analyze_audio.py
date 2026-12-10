@@ -176,17 +176,95 @@ def build_caption_beats(words: list[dict[str, Any]], median_rms: float) -> list[
         cid += 1
         i += len(group)
 
-    # Zero-gaps rule: bridge any <= 0.45s gap between adjacent cues while narrator speaks
+    # Zero-gaps rule: bridge any <= 0.72s gap between adjacent cues while narrator speaks
     for idx in range(len(captions) - 1):
         gap = captions[idx + 1]["start"] - captions[idx]["end"]
-        if 0.0 < gap <= 0.45:
+        if 0.0 < gap <= 0.72:
             captions[idx]["end"] = captions[idx + 1]["start"]
 
     # Hold final cue slightly cleanly before end pad
     if captions:
-        captions[-1]["end"] = round(captions[-1]["end"] + 0.25, 3)
+        captions[-1]["end"] = round(captions[-1]["end"] + 0.22, 3)
 
     return captions
+
+
+def trim_trailing_silence(
+    audio_path: str,
+    clean_wav_out: str,
+    last_word_end: float,
+    sr_out: int = 48000,
+) -> tuple[float, float]:
+    """Preserve every spoken word untouched while trimming dead trailing silence & tail artifacts past last_word_end + 0.16s."""
+    cmd = [
+        "ffmpeg", "-v", "error", "-i", audio_path,
+        "-ac", "1", "-ar", str(sr_out),
+        "-f", "s16le", "pipe:1",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, check=True)
+    pcm = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    raw_len_sec = len(pcm) / sr_out
+
+    keep_samples = min(len(pcm), max(int((last_word_end + 0.18) * sr_out), min(len(pcm), int(0.4 * sr_out))))
+    trimmed = pcm[:keep_samples].copy()
+    fade_n = min(int(0.025 * sr_out), len(trimmed) // 6)
+    if fade_n > 0:
+        trimmed[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32) ** 1.6
+
+    Path(clean_wav_out).parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(clean_wav_out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr_out)
+        w.writeframes((np.clip(trimmed, -0.99, 0.99) * 32767.0).astype(np.int16).tobytes())
+
+    clean_sec = round(len(trimmed) / sr_out, 3)
+    removed_sec = round(max(0.0, raw_len_sec - clean_sec), 3)
+    return clean_sec, removed_sec
+
+
+def audit_tts_integrity(
+    all_words: list[dict[str, Any]],
+    raw_duration: float,
+    last_word_end: float,
+    trimmed_tail_sec: float,
+    captions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Detect final-word stutter, duplicate trailing words, clipped syllables, or mid-speech caption dropouts."""
+    tokens = [re.sub(r"[^a-zA-Z0-9']", "", w["word"]).lower() for w in all_words if re.sub(r"[^a-zA-Z0-9']", "", w["word"])]
+    dup_final = len(tokens) >= 2 and tokens[-1] == tokens[-2]
+    stutter_final = (
+        len(tokens) >= 2
+        and 1 <= len(tokens[-2]) <= 2
+        and tokens[-1].startswith(tokens[-2])
+        and (all_words[-1]["start"] - all_words[-2]["end"]) < 0.25
+    )
+    final_word_dur = (all_words[-1]["end"] - all_words[-1]["start"]) if all_words else 0.0
+    clipped_final = bool(all_words) and ((raw_duration - last_word_end) < 0.02 or final_word_dur < 0.055)
+
+    max_cap_words = max((len(c["text"].split()) for c in captions), default=0)
+    bad_gaps = [
+        round(captions[i + 1]["start"] - captions[i]["end"], 3)
+        for i in range(len(captions) - 1)
+        if 0.05 < (captions[i + 1]["start"] - captions[i]["end"]) <= 0.55
+    ]
+
+    return {
+        "duplicate_final_word": dup_final,
+        "stutter_final_word": stutter_final,
+        "final_word_clipped": clipped_final,
+        "final_word_duration_sec": round(final_word_dur, 3),
+        "trailing_silence_trimmed_sec": trimmed_tail_sec,
+        "caption_max_words": max_cap_words,
+        "caption_continuity_ok": max_cap_words <= 3 and len(bad_gaps) == 0,
+        "issues": [
+            k for k, v in (
+                ("duplicate_final_word", dup_final),
+                ("stutter_final_word", stutter_final),
+                ("final_word_clipped", clipped_final),
+            ) if v
+        ],
+    }
 
 
 def detect_pauses(words: list[dict[str, Any]], duration: float, min_pause: float = 0.12) -> list[dict[str, float]]:
@@ -216,6 +294,7 @@ def analyze(
     language: str | None = None,
     trim_silences: bool = False,
     paced_wav_out: str | None = None,
+    clean_wav_out: str | None = None,
 ) -> dict[str, Any]:
     active_audio = audio_path
     if trim_silences:
@@ -264,24 +343,40 @@ def analyze(
 
     captions = build_caption_beats(all_words, median_rms)
     last_word_end = max((w["end"] for w in all_words), default=raw_duration)
+
+    clean_path = clean_wav_out or str(Path(audio_path).with_name("vo_clean.wav"))
+    clean_duration, trimmed_tail = trim_trailing_silence(active_audio, clean_path, last_word_end)
+    audio_qa = audit_tts_integrity(all_words, raw_duration, last_word_end, trimmed_tail, captions)
+
     # End-Frame Guardrail: minimum vo_duration + 0.6s (and >= last_word_end + 0.6s)
-    padded_duration = round(max(raw_duration + 0.60, last_word_end + 0.60), 3)
+    padded_duration = round(max(clean_duration + 0.60, last_word_end + 0.60), 3)
     pauses = detect_pauses(all_words, padded_duration)
     wps = round(len(all_words) / max(0.1, last_word_end), 2)
 
-    # Suggest crisp 2.2-3.5s beat cuts aligned to pauses/clause endings
+    # Suggest crisp 2.2-3.5s beat cuts with Act tags, diverse framings, and mandatory Metaphor Cutaway at ~70-80%
     shot_boundaries = [0.0]
     for seg in segments:
-        if seg["end"] - shot_boundaries[-1] >= 2.1:
+        if seg["end"] - shot_boundaries[-1] >= 2.0:
             shot_boundaries.append(round(seg["end"] + 0.04, 3))
     if padded_duration - shot_boundaries[-1] < 1.2 and len(shot_boundaries) > 1:
         shot_boundaries[-1] = padded_duration
     else:
         shot_boundaries.append(padded_duration)
 
+    framing_cycle = ["TWO_SHOT_3Q", "OTS", "INSERT", "REACTION_CU", "MEDIUM", "WIDE_SCALE"]
     suggested_shots = []
+    metaphor_placed = False
     for i in range(len(shot_boundaries) - 1):
         s0, s1 = shot_boundaries[i], shot_boundaries[i + 1]
+        mid_u = (s0 + s1) * 0.5 / max(1.0, padded_duration)
+        act = "setup" if mid_u < 0.26 else ("escalation" if mid_u < 0.62 else ("climax" if mid_u < 0.86 else "resolution"))
+        if i == 0:
+            rec_framing = "ESTABLISHING_PUSH"
+        elif not metaphor_placed and 0.66 <= mid_u <= 0.84:
+            rec_framing = "METAPHOR_CUTAWAY"
+            metaphor_placed = True
+        else:
+            rec_framing = framing_cycle[i % len(framing_cycle)]
         seg_text = " ".join(
             w["word"] for w in all_words if w["start"] >= s0 - 0.06 and w["end"] <= s1 + 0.06
         ).strip()
@@ -290,19 +385,27 @@ def analyze(
             "start": round(s0, 3),
             "end": round(s1, 3),
             "duration": round(s1 - s0, 3),
+            "act": act,
+            "recommended_framing": rec_framing,
             "narration": seg_text,
         })
 
+    if audio_qa["issues"]:
+        print(f"[AUDIO QA WARNING] Detected potential TTS artifacts: {audio_qa['issues']}", file=sys.stderr)
+
     return {
         "source_audio": str(Path(audio_path).resolve()),
+        "cleaned_audio": str(Path(clean_path).resolve()),
         "paced_audio": str(Path(active_audio).resolve()),
-        "vo_duration": raw_duration,
+        "raw_vo_duration": raw_duration,
+        "vo_duration": clean_duration,
         "duration": padded_duration,
         "last_word_end_time": round(last_word_end, 3),
         "words_per_second": wps,
         "language": getattr(info, "language", language or "en"),
         "full_transcript": " ".join(s["text"] for s in segments).strip(),
         "median_vocal_rms": round(median_rms, 4),
+        "audio_qa": audio_qa,
         "segments": segments,
         "pauses": pauses,
         "suggested_shots": suggested_shots,
@@ -316,22 +419,24 @@ def main() -> int:
     parser.add_argument("--out", required=True, help="Output JSON path.")
     parser.add_argument("--model", default="base.en", help="Whisper model size (default: base.en).")
     parser.add_argument("--lang", default=None, help="Optional language code.")
-    parser.add_argument("--trim-silences", action="store_true", help="Opt-in only: trim >0.20s gaps into vo_paced.wav (default keeps Gemini TTS untouched).")
+    parser.add_argument("--trim-silences", action="store_true", help="Opt-in only: trim >0.20s gaps into vo_paced.wav.")
     args = parser.parse_args()
 
     out_path = Path(args.out)
     paced_wav = str(out_path.parent / "vo_paced.wav")
+    clean_wav = str(out_path.parent / "vo_clean.wav")
     result = analyze(
         args.audio,
         model_size=args.model,
         language=args.lang,
         trim_silences=args.trim_silences,
         paced_wav_out=paced_wav,
+        clean_wav_out=clean_wav,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     print(
-        f"Analyzed {result['duration']:.2f}s ({result['words_per_second']} wps) | "
+        f"Analyzed {result['duration']:.2f}s ({result['words_per_second']} wps, trimmed {result['audio_qa']['trailing_silence_trimmed_sec']}s tail) | "
         f"{len(result['segments'])} segments | {len(result['captions'])} cues | "
         f"{len(result['suggested_shots'])} shots -> {out_path}"
     )

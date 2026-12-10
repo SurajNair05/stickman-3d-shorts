@@ -1,37 +1,41 @@
 # Pre-Production Script Analysis & Visual Scene Planning
 
-**Never jump straight from audio transcription to writing `storyboard.json` or rendering.** Before authoring `storyboard.json`, analyze the narration script thoroughly and write a complete visual blueprint to `output/<project>/scene_plan.md`.
+**Never jump from audio transcription directly to `storyboard.json`.** Complete `output/<project>/scene_plan.md` first using `output/<project>/audio_analysis.json` (`suggested_shots`, `segments`, `pauses`, `captions`).
 
 ---
 
-## 1. Script, Beat Pacing & Music Arc
-Read `output/<project>/audio_analysis.json` (`full_transcript`, `segments`, `pauses`, `captions`):
-1. **Beat Segmentation (`<= 3.0s` hard max per shot):** Split the **untouched Gemini TTS** narration into `12–16` fast distinct visual beats (`Wide -> Medium -> Insert -> Reaction`, never reusing exact camera framing) aligned to spoken clauses. **Never alter or truncate spoken words, keep characters inside `X = 18%–82%`, and never repeat one angle unchanged.**
-2. **3-Phase Contrasting Music Arc:** Tag every shot with `music_mood`: `"setup"` (Setup Groove) → `"conflict"` / `"climax"` (Dark Mystery / Tension Pad with brief `0.3s` pre-climax drop) → `"reveal"` (Light Comedic Bounce + `0.6s` outro lift).
-3. **Visual Metaphors, Flashbacks & Gags (`>= 2` per 35s):** Add `sepia_flashback` vignettes for past events, close-up evidence inserts with `badge_tag`, or `stamp_overlay` verdict slams on legal/punchline beats.
+## 1. Script, 3-Act Arc & Pacing Rules
+1. **Beat Segmentation (`2.2–3.5s` cadence, minimum `12–16` unique camera setups per 60s):** Map spoken clauses to distinct visual shots preserving all spoken words intact (`duration >= vo_duration + 0.6s`).
+2. **Automatic 4-Phase Lighting & Music Arc (`act` & `music_mood`):**
+   - `setup` (Act 1, `0–26%`): Crisp directional key light, cool shadow separation (`music_mood: "setup"`).
+   - `escalation` (Act 2, `26–62%`): Motivated warm sunlight/lamps or stark lab beams + dynamic shadows (`"conflict"`).
+   - `climax` (Act 3, `62–86%`): Distinct cooler shadow shift, dramatic spotlighting or silhouette contrast (`"climax"` after `0.3s` drop).
+   - `resolution` (`86–100%`): Tonal shift back to clean closing reveal palette (`"reveal"` + `0.6s` tail lift).
 
 ---
 
-## 2. Unified 3D World, 3-Layer Depth & Camera Plan
-- **No Photorealistic AI Images:** Every shot lives inside the unified Three.js stylized low-poly cel/PBR 3D world (`MeshToonMaterial` + painterly roughness textures + specular highlights + warm-vs-cool lighting palettes).
-- **Mandatory 3-Layer Spatial Depth on Every Shot:**
-  1. **Foreground Occluder** closer to camera than the character (bollard/curb, trunk bumper, doorframe, table edge, crate, sandbags).
-  2. **Midground Action Plane** (grounded characters with contact shadows + interactive 3D props).
-  3. **Background World** (beveled 3D buildings, sculpted trees, atmospheric fog, sky dome).
-- **Camera Vocabulary Check:** Plan **at least 5 distinct moves per 60s video** from:
-  - `CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC`, `CUTAWAY_PEDESTAL`, `ACTION_TRACK`, `IMPACT_SHAKE`
-- **No Asset Recycling:** Never repeat the exact same camera angle + environment unchanged.
-- **Perspective Lock:** Vehicles and running characters must travel along the true 3D road/ground axis (into/along `-Z`), never sliding horizontally across a 1-point perspective street.
+## 2. Cinematic Camera Director & Anti-Repetition Constraints
+- **Anti-Repetition Cap:** Never repeat the same camera angle/framing for `> 2` consecutive shots. Never allow one static `env` + `backdrop_id` / angle composition to exceed **20% of shots or 20% of total runtime**.
+- **Required Shot Archetype Mix on Every Video:**
+  1. **Opening Hook (`0:00–0:05`):** Start with `MACRO_ECU` (tight shallow-DOF object macro) OR `ESTABLISHING_PUSH` / `CRANE_REVEAL` dramatic entry.
+  2. **Dialogue & 3D Character Angles:** Alternate across `OTS` (Over-the-Shoulder showing foreground character's 3D back-of-head & hat), `TWO_SHOT_3Q`, and `REACTION_CU` — eliminate flat front-on billboard staging.
+  3. **Portrait Scale Standard:** In `MEDIUM` and `TWO_SHOT_3Q` shots, calculate camera distance (`dist ≈ height / (2 * 0.58 * tan(fov/2))`) so characters fill **45–70% of frame height** without dead empty ceiling above heads.
+  4. **Close-Up Inserts (`>= 2` per video):** Dedicated `INSERT` shots focusing tightly on hands holding/moving props, gauges, clocks, monitors, or documents.
+  5. **Scale-Contrast Shot (`>= 1` per video):** `WIDE_SCALE`, `BIRDS_EYE`, or `SILHOUETTE` shot emphasizing isolation, grandeur, or impact.
+  6. **Mandatory Visual Metaphor Cutaway (`~70–80%` mark):** Cut cleanly from the narrative location into `env: "metaphor_cutaway"` (`framing: "METAPHOR_CUTAWAY"`) using 3D diagram props (`balance_scale`, `gear_cluster`, `domino_row`, `lever_fulcrum`, `signal_wave_display`) to explain the core factual pivot at a glance before returning for the payoff!
+- **Active Camera Motion:** Pair `CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC`, `CUTAWAY_PEDESTAL`, `ACTION_TRACK`, and `IMPACT_SHAKE` with continuous subtle `handheld` drift, `whip_pan` transitions, and shallow `dof` / `rack_focus`.
 
 ---
 
-## 3. Cast, Costume Detail & Custom Prop Check
-- Lock each recurring character's `outfit` (`>= 3` costume details), `hat`, and scale.
-- Check if any story-specific 3D environment (`env`) or prop (`props[].kind`) needs to be added to `engine/renderer.html` before authoring `storyboard.json`.
+## 3. Diegetic Storytelling & Verb-to-Visual Choreography
+- **Banned Lazy Crutches:** **ZERO** floating top banners (`badge_tag`), HUD summary pills, HUD stamps (`stamp_overlay`), or radial anime `speed_lines`.
+- **In-World Diegetic Props:** Encode dates, headlines, location names, and punchlines on physical 3D objects inside the world (`wall_sign`, `newspaper`, `stamped_document`, `wall_calendar`, `monitor_screen`, `gauge_dial`, `labeled_crate`).
+- **Verb-to-Visual State Change:** Every concrete action in narration MUST produce visible 3D state change: articulated arm reach/chop + contact (`actions[]`), props moving/rotating/breaking/changing color/stamping (`move_to`, `rot_to`, `color_to`, `break_at`, `stamp_at`), particles (`wood_chips`, `sparks`, `debris`, `dust_puffs` on ground impacts), or sweeping light (`light_sweep`).
+- **Strict Grounding:** Anchor sub-props to tables/counters/walls via `parent` + `snap_ground: true` — never leave detached geometry floating in space.
 
 ---
 
-## 4. Shot-by-Shot Blueprint (`output/<project>/scene_plan.md`)
-Document:
-1. **Cast & Costume Continuity Table**
-2. **Shot-by-Shot Table**: Time (`start`–`end`, ending at `max(vo_duration + 0.6s, last_word_end + 0.6s, last_visual_end)`), Spoken Line, `env` + `mood` + `music_mood`, 3-Layer Depth (`FG` / `MG` / `BG`), Camera Grammar Move, Character Blocking + `actions[]` (from the 12 expressions), Particles/Volumetric Lights, and Synced Foley SFX (transitions -> whoosh, impacts -> thud/slam, pops -> pop, mechanical/cutaways -> slide/click, climax -> riser/sub drop).
+## 4. `output/<project>/scene_plan.md` Required Sections
+1. **Cast & 3D Costume Continuity Table** (outfit `>= 4` details, 3D hat, default `3/4` yaw, held prop anchor)
+2. **Visual Metaphor Cutaway Plan** (timing at ~70–80% pivot, metaphor prop mechanism & motion)
+3. **Shot-by-Shot Table**: Time (`start`–`end`), `act` & `music_mood`, `env` + `backdrop_id`, `framing` + `camera.move` + `transition` + `dof`, Diegetic Props & State Changes, Character 3D Blocking (`view_mode`/`yaw_deg` & `45–70%` distance check), Lighting/Particles, and Event-Matched Foley SFX.

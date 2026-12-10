@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
@@ -107,9 +107,38 @@ async function main() {
 
   const fps = Number(args.fps || 30);
   const maxSeconds = Number(args['max-seconds'] || 0);
+  const skipAudit = args['skip-audit'] === 'true';
   const storyboard = JSON.parse(fs.readFileSync(args.storyboard, 'utf-8'));
   const captionsData = args.captions ? JSON.parse(fs.readFileSync(args.captions, 'utf-8')) : { captions: [] };
   const captions = captionsData.captions || storyboard.captions || [];
+
+  // Always enforce zero banned non-diegetic HUD/crutch overlays
+  const BANNED_FX = new Set(['badge_tag', 'top_banner', 'hud_banner', 'hud_pill', 'text_pill', 'stamp_overlay', 'speed_lines', 'shockwave_shatter']);
+  for (const s of (storyboard.shots || [])) {
+    for (const fx of (s.fx || [])) {
+      const k = String(typeof fx === 'string' ? fx : (fx.kind || '')).toLowerCase();
+      if (BANNED_FX.has(k)) {
+        console.error(`PRE-RENDER QA REJECTED: Banned non-diegetic fx '${k}' in ${s.id || '?'}.`);
+        process.exit(1);
+      }
+    }
+  }
+
+  // Enforce full pre-render audit via audit_storyboard.py before full renders
+  if (!skipAudit && maxSeconds <= 0) {
+    const auditScript = path.resolve(__dirname, '..', 'scripts', 'audit_storyboard.py');
+    if (fs.existsSync(auditScript)) {
+      const auditArgs = [auditScript, '--storyboard', path.resolve(args.storyboard)];
+      if (args.captions) auditArgs.push('--audio-analysis', path.resolve(args.captions));
+      const res = spawnSync('python', auditArgs, { encoding: 'utf-8' });
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      if (res.status !== 0) {
+        console.error('Aborting render due to Storyboard Pre-Render QA failure (fix violations or use --max-seconds for partial smoke test).');
+        process.exit(res.status || 1);
+      }
+    }
+  }
 
   const voDur = Number(captionsData.vo_duration || 0);
   const lastWordEnd = Number(captionsData.last_word_end_time || 0);

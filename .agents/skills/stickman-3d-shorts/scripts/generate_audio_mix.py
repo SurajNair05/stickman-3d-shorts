@@ -445,8 +445,26 @@ def mix_audio(
     shots = storyboard.get("shots", [])
     last_shot_end = max((float(s.get("end", 0.0)) for s in shots), default=0.0)
 
+    # Trim any post-speech dead silence/click artifacts cleanly if audio_analysis.json sits alongside storyboard
+    aa_path = Path(storyboard_path).parent / "audio_analysis.json"
+    last_word_end_ref = None
+    if aa_path.exists():
+        try:
+            aa = json.loads(aa_path.read_text(encoding="utf-8"))
+            if aa.get("last_word_end_time"):
+                last_word_end_ref = float(aa["last_word_end_time"])
+                cut_sample = min(len(vocals), int((last_word_end_ref + 0.18) * SR))
+                if cut_sample < len(vocals) and cut_sample > int(0.3 * SR):
+                    fade_n = min(int(0.025 * SR), cut_sample // 6)
+                    vocals = vocals[:cut_sample].copy()
+                    if fade_n > 0:
+                        vocals[-fade_n:] *= (np.linspace(1.0, 0.0, fade_n, dtype=np.float32)[:, None] ** 1.6)
+                    vo_duration = round(len(vocals) / SR, 3)
+        except Exception:
+            pass
+
     # Mandatory End-Frame Guardrail: minimum vo_duration + 0.6s (plus shot/storyboard duration)
-    duration = max(vo_duration + 0.60, float(storyboard.get("duration", 0.0)), last_shot_end)
+    duration = max(vo_duration + 0.60, (last_word_end_ref + 0.60 if last_word_end_ref else 0.0), float(storyboard.get("duration", 0.0)), last_shot_end)
     n_samples = int(np.ceil(duration * SR))
 
     if len(vocals) < n_samples:

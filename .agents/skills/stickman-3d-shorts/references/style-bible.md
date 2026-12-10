@@ -1,27 +1,22 @@
-# Visual & Sound Style Bible (Unified 3D/2.5D Hybrid Spec)
+# Visual & Sound Style Bible (Unified 3D Cel-Shaded Spec)
 
-## 1. Unified 3D World Aesthetic (Anti-Clash Rules)
-- **Banned:** Photorealistic stock/AI backgrounds, raw unshaded flat rectangles, uniform 1px–2px thin strokes, pure `#000000` or pure `#FFFFFF` unshaded fills.
-- **Outlines & Shading:** Crisp `#141414` cartoon ink outlines on BOTH 2D characters and 3D hero props (`EdgesGeometry`), `MeshToonMaterial` + matte roughness `>= 0.85` (zero plastic specular glare blobs on floors, walls, cars, or skeletons). Local `.glb` props supported under `assets/models/`.
-- **Cars & Traffic Signals:** Beveled outlined cars with translucent tinted glass and seated drivers physically inside the cabin (never exterior door stickers), spinning wheels, and 3-lamp circular traffic signals.
-- **Rooms & Safe Framing:** At least 4–6 recognizable props per room (`rug`, `baseboards`, `shelves`, `boxes`, `bags`, `lightbox`, `plants`) and active characters kept inside `X = 18%–82%` safe area.
-- **Visual Gags & Flashbacks:** Use `sepia_flashback`, `badge_tag`, and slanted `stamp_overlay` beats (`>= 2` per 35s) alongside varied angles (`<= 3.0s` hard max shot duration, never repeating exact camera framing).
-- **Warm-vs-Cool Palettes:**
-  - `daylight`: golden key (`#F5C27A`) vs. slate blue sky (`#3A66B8`)
-  - `night`: moonlit indigo (`#1E2842`) vs. warm lantern/streetlight amber (`#FF9B3D`)
-  - `golden_hour` / `sunrise` / `interior` / `dramatic`: high-contrast warm/cool rim vs. fill separation.
-- **3-Layer Spatial Depth:** Every shot includes a **Foreground Occluder** (closer to camera than characters), **Midground Action Plane** (grounded characters + contact shadows + props), and **Background World** (3D buildings, trees, horizon, fog, sky).
+## 1. Unified 3D World Aesthetic & Ink Pipeline
+- **Banned:** Photorealistic stock/AI backgrounds, raw unshaded flat rectangles, raw untextured primitives (lone foliage spheres/icosahedrons, rigid straight water strips), character glow/sticker drop-shadows, floating top HUD banners/pills (`badge_tag`), and radial anime `speed_lines`.
+- **Global `#141414` Ink Outlines:** ALL solid 3D environments, architecture, furniture, props, vehicles, foliage clusters, and characters use crisp `MeshToonMaterial` + screen-adaptive `#141414` inverted-hull ink silhouettes (`addToonOutline`) and crease edges.
+- **Grounded Contact Shadows & Anchoring:** Every grounded character, tree, vehicle, furniture item, and floor prop casts a soft horizontal XZ ground contact shadow (`makeGroundContactShadow`) directly beneath its soles/base. Child props mount physically onto tables, counters, hands, or walls (`parent` / `mountOnSurface`) with corner AO strips along floor-wall intersections — zero detached floating geometry.
+- **Stylized Nature & Surfaces:** Foliage uses multi-tone cel clusters (`buildFoliageCluster`) and arched organic palm blades (`buildPalmTree`); water uses animated wavy cel depth shaders (`createStylizedWaterMaterial`); floors and walls include wood grain, knots, tile grout, brick mortar, and subtle scuffs.
 
-## 2. 2D Cel-Shaded Character Rigs
-- **Outlines & Shading:** Charcoal `#141414` outlines, warm-ivory `#FFFDF7` head with crescent shadow (`rgba(0,0,0,0.12)`) and key-light rim highlight.
-- **Costume Detail:** Every outfit renders minimum 3 costume details (collars, ties, badges, pockets, belts/buckles, drawstrings, lapels, pen clips).
-- **Curved Limbs & Micro-Motion:** Quadratic bezier tapered limbs with explicit gripping hands, 100ms anticipation, squash-and-stretch, white motion-smear arcs on fast swings, blinking every `2.5–4s`, and idle weight shift.
-- **12 Swappable Face States:** `neutral`, `smug_side_eye`, `smug_closed_eyes`, `gritting_teeth`, `sweating_nervous`, `shocked_wide`, `angry_yell`, `squint_suspicious`, `happy_laugh`, `shrug_confused`, `anime_locked_in_glint`, `fuming_rage`.
+## 2. True 3D Articulated Cel-Shaded Characters
+- **360° Solid Rigs (Zero 2D Billboards):** Characters are genuine 3D hierarchical rigs (`pelvis -> 2-bone legs -> costume torso -> neck/sphere head + 3D hat + 2-bone arms -> 3D hand socket`) visible from front, `3/4` (`facing: "right"/"left"`), `profile`, and **`back` (`OTS` back-of-head + hat + shoulders)**!
+- **9:16 Portrait Framing Standard:** Medium and dialogue shots frame characters at **45–70% of vertical frame height**. Keep active subjects inside safe area margins unless intentionally silhouette-framing an OTS foreground shoulder.
+- **Head, Outfits & 12 Expressions:** Spherical warm-ivory `#FAF6EB` cel-shaded head with curved front expression decal supporting all `12` expressions (`neutral`, `smug_side_eye`, `smug_closed_eyes`, `gritting_teeth`, `sweating_nervous`, `shocked_wide`, `angry_yell`, `squint_suspicious`, `happy_laugh`, `shrug_confused`, `anime_locked_in_glint`, `fuming_rage`), blinking, lip-sync, optional `glasses`/`loupe`, and `>= 4` sculptural 3D costume details per outfit.
+- **3D Hand Props & Smears:** Handheld props mount cleanly inside the 3D hand bone socket with 3D motion-smear arcs on tool strikes.
 
-## 3. Camera Choreography Grammar
-- **Max Static Hold & Shot Limit:** `<= 2.5s` static camera hold, **hard `<= 3.0s` max shot duration** (`12–16` distinct shots/angles per 35s, cutting Wide -> Medium -> Insert -> Reaction with zero reused angles).
-- **6 Camera Moves:** `CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC` (`45°–120°`), `CUTAWAY_PEDESTAL`, `ACTION_TRACK`, `IMPACT_SHAKE` (`150ms` damped spring).
+## 3. Diegetic Exposition, Metaphors & 3-Act Lighting
+- **In-World Storytelling:** Dates, titles, newspapers, documents, calendars, warning signs, and readouts are rendered as physical 3D diegetic objects (`wall_sign`, `newspaper`, `stamped_document`, `wall_calendar`, `monitor_screen`, `gauge_dial`, `labeled_crate`).
+- **Mandatory Visual Metaphor Cutaway:** Include an isolated clean `metaphor_cutaway` studio shot (~70–80% runtime) demonstrating the story's core factual mechanism or analogy (`balance_scale`, `gear_cluster`, `domino_row`, `lever_fulcrum`, `signal_wave_display`).
+- **3-Act Lighting & Shader DOF:** Automatic tone shift from crisp Setup -> motivated warm Escalation -> cool/dramatic Spotlight or Silhouette Climax -> distinct warm Resolution grade with `ShaderPass` vignette, physical depth-of-field (`MACRO_ECU`, `INSERT`, `OTS`, `rack_focus`), and `whip_pan` horizontal smear transitions.
 
 ## 4. Subtitles (`1080x1920`) & Audio Stack
-- **Captions:** Strictly **1–3 words**, zero gaps while speaking, locked at **`Y = 74%–78%`** (`75.5%`), heavy geometric sans-serif, `#FFFFFF` fill, `14px` `#141414` stroke, soft drop shadow, `0.88 → 1.04 → 1.0` `80ms` entry scale-pop.
-- **Audio:** Uploaded Gemini TTS VO left untouched (never regenerated or spliced) and centered at `-14 LUFS`, 4-stage evolving music bed (`setup → conflict → pre-climax drop → climax → reveal + 0.6s outro tail lift`) sidechain-ducked `-18 to -22 dB` under speech, CC0 Foley `.wav` SFX (`assets/sfx/`) with organic per-trigger pitch/gain variation (or filtered procedural fallback, zero raw sine-wave beeps) sitting around `-8 to -14 dB` peak, and end-frame padding `>= vo_duration + 0.6s`.
+- **Captions:** Strictly **1–3 words**, bold white `#FFFFFF` heavy sans-serif (`Montserrat Black` / `Segoe UI Black`) with crisp `14px` `#141414` dark outline, locked at **`Y = 75.5%`** lower third, synced cleanly with zero dropouts during continuous speech.
+- **Audio:** Untouched Gemini TTS words (dead trailing silence/click artifacts trimmed cleanly after `last_word_end + 0.16s` with final-word stutter/clipping QA), `-14 LUFS` centered VO, 4-stage evolving music ducked `-18 to -22 dB`, and organic pitch/gain-varied CC0 Foley WAV SFX around `-8 to -14 dB` peak.

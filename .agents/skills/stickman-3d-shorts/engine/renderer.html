@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Unified 3D/2.5D Stylized Hybrid Renderer</title>
+<title>Unified 3D Cel-Shaded Shorts Engine</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1080px; height: 1920px; overflow: hidden; background: #0f172a; }
@@ -31,15 +31,18 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-
-const W = 1080;
-const H = 1920;
+import {
+  W, H, clamp, lerp, ease, hashRand,
+  MOODS, ACT_PROFILES, inferAct, createSkyDome, GradeAndDofPass,
+  toonMat, mountOnSurface, updateWaterShaders, makeSoftGlowSprite,
+} from './toon_core.mjs';
+import { buildProp, updatePropAnimations } from './assets3d.mjs';
+import { buildEnvironment } from './environments3d.mjs';
+import { createCharacter3DNode, updateCharacter3DNode } from './characters3d.mjs';
 
 const webglCanvas = document.getElementById('webgl');
 const overlayCanvas = document.getElementById('overlay2d');
 const octx = overlayCanvas.getContext('2d');
-const gltfLoader = new GLTFLoader();
 
 const renderer = new THREE.WebGLRenderer({
   canvas: webglCanvas,
@@ -55,1370 +58,39 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
 
 let STORYBOARD = null;
+let TOTAL_DURATION = 30.0;
 let CAPTIONS = [];
 let SCENE_CACHE = new Map();
 let LAST_SHOT_INDEX = -1;
 let TRANSITION_DIP_UNTIL = -1;
+let TRANSITION_WHIP_UNTIL = -1;
 
-const sharedCam = new THREE.PerspectiveCamera(46, W / H, 0.1, 300);
-const composer = new EffectComposer(renderer);
+const sharedCam = new THREE.PerspectiveCamera(46, W / H, 0.1, 280);
+
+function makeDepthRT() {
+  const dt = new THREE.DepthTexture(W, H);
+  dt.format = THREE.DepthFormat;
+  dt.type = THREE.UnsignedIntType;
+  return new THREE.WebGLRenderTarget(W, H, {
+    type: THREE.HalfFloatType,
+    depthBuffer: true,
+    depthTexture: dt,
+  });
+}
+
+const rt1 = makeDepthRT();
+const rt2 = makeDepthRT();
+const composer = new EffectComposer(renderer, rt1);
+composer.renderTarget2 = rt2;
+composer.readBuffer = rt2;
+composer.writeBuffer = rt1;
+
 const renderPass = new RenderPass(new THREE.Scene(), sharedCam);
+const gradePass = new GradeAndDofPass(sharedCam);
 const outputPass = new OutputPass();
 composer.addPass(renderPass);
+composer.addPass(gradePass);
 composer.addPass(outputPass);
-
-function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-function lerp(a, b, t) { return a + (b - a) * t; }
-function ease(t, kind = 'easeInOut') {
-  t = clamp(t, 0, 1);
-  if (kind === 'linear') return t;
-  if (kind === 'easeIn') return t * t * t;
-  if (kind === 'easeOut') return 1 - Math.pow(1 - t, 3);
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-function hashRand(seed) {
-  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
-  return x - Math.floor(x);
-}
-
-// ---------- Cohesive 4-Band Toon Shading + Matte PBR + Ink Outlines (ZERO glare blobs) ----------
-function makeToonGradient() {
-  const data = new Uint8Array([148, 148, 148, 255, 186, 186, 186, 255, 224, 224, 224, 255, 255, 255, 255, 255]);
-  const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.needsUpdate = true;
-  return tex;
-}
-const TOON_GRAD = makeToonGradient();
-const INK_LINE_MAT = new THREE.LineBasicMaterial({ color: '#141414' });
-
-const TEX_CACHE = new Map();
-function makePainterlyTex(key, base, accent, mode = 'noise', repeat = 4) {
-  const ck = `${key}_${base}_${accent}_${mode}_${repeat}`;
-  if (TEX_CACHE.has(ck)) return TEX_CACHE.get(ck);
-  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, 256, 256);
-
-  if (mode === 'wood') {
-    for (let y = 0; y < 256; y += 32) {
-      ctx.fillStyle = accent; ctx.globalAlpha = 0.32; ctx.fillRect(0, y, 256, 3);
-      ctx.globalAlpha = 0.14;
-      for (let s = 0; s < 14; s++) {
-        ctx.fillRect(hashRand(y + s) * 200, y + 4 + hashRand(s * 7) * 22, 60 + hashRand(s) * 90, 2);
-      }
-    }
-  } else if (mode === 'brick') {
-    ctx.fillStyle = accent;
-    for (let row = 0; row < 8; row++) {
-      const y = row * 32;
-      ctx.globalAlpha = 0.34; ctx.fillRect(0, y, 256, 3);
-      const off = (row % 2) * 32;
-      for (let x = off; x < 256; x += 64) {
-        ctx.fillRect(x, y, 3, 32);
-      }
-    }
-  } else if (mode === 'tile') {
-    ctx.strokeStyle = accent; ctx.lineWidth = 3; ctx.globalAlpha = 0.38;
-    for (let g = 0; g <= 256; g += 64) {
-      ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, 256); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(256, g); ctx.stroke();
-    }
-  } else {
-    for (let i = 0; i < 420; i++) {
-      ctx.fillStyle = accent;
-      ctx.globalAlpha = 0.08 + hashRand(i * 1.9) * 0.14;
-      ctx.beginPath();
-      ctx.ellipse(hashRand(i * 3.1) * 256, hashRand(i * 7.3) * 256, 6 + hashRand(i * 2) * 18, 4 + hashRand(i * 5) * 10, hashRand(i) * 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  ctx.globalAlpha = 1;
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeat, repeat);
-  TEX_CACHE.set(ck, tex);
-  return tex;
-}
-
-function toonMat(color, tex = null) {
-  return new THREE.MeshToonMaterial({
-    color,
-    gradientMap: TOON_GRAD,
-    map: tex || null,
-  });
-}
-
-function matteMat(color, tex = null, roughness = 0.92) {
-  return new THREE.MeshStandardMaterial({
-    color,
-    map: tex || null,
-    roughness: Math.max(0.85, roughness),
-    metalness: 0.0,
-  });
-}
-
-function metalMat(color, roughness = 0.72) {
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness: Math.max(0.55, roughness),
-    metalness: 0.25,
-  });
-}
-
-function glassMat(color = '#60A5FA', opacity = 0.42) {
-  return new THREE.MeshStandardMaterial({
-    color,
-    transparent: true,
-    opacity,
-    roughness: 0.25,
-    metalness: 0.1,
-  });
-}
-
-function addOutline(mesh, threshold = 24) {
-  const edges = new THREE.EdgesGeometry(mesh.geometry, threshold);
-  const seg = new THREE.LineSegments(edges, INK_LINE_MAT);
-  seg.renderOrder = 2;
-  mesh.add(seg);
-  return mesh;
-}
-
-function toonBox(w, h, d, color, tex = null, outline = true) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), toonMat(color, tex));
-  m.castShadow = true; m.receiveShadow = true;
-  if (outline) addOutline(m, 25);
-  return m;
-}
-
-// ---------- Warm-vs-Cool Lighting Moods & Sky Dome ----------
-const MOODS = {
-  daylight: {
-    skyTop: '#2952A3', skyMid: '#4E82D1', skyHorizon: '#F5D6A7',
-    fogColor: '#9FBCE3', fogDensity: 0.007,
-    sunColor: '#F5C27A', sunInt: 2.2, hemiSky: '#7EB3F5', hemiGround: '#4A382B', hemiInt: 0.95,
-    sunPos: [18, 28, 16], keyDir: 'left', tint: 'rgba(245,194,122,0.10)', rimCol: 'rgba(255,228,175,0.42)',
-  },
-  night: {
-    skyTop: '#0E1528', skyMid: '#1E2842', skyHorizon: '#3B4E7A',
-    fogColor: '#1E2842', fogDensity: 0.011,
-    sunColor: '#9DBEFF', sunInt: 1.4, hemiSky: '#637EB8', hemiGround: '#273047', hemiInt: 0.92,
-    sunPos: [-12, 22, 14], keyDir: 'right', tint: 'rgba(30,40,66,0.16)', rimCol: 'rgba(255,155,61,0.45)',
-  },
-  golden_hour: {
-    skyTop: '#2E3A6B', skyMid: '#8B5E83', skyHorizon: '#F5A962',
-    fogColor: '#E8A87C', fogDensity: 0.007,
-    sunColor: '#FFBA70', sunInt: 2.2, hemiSky: '#D8C8F8', hemiGround: '#6B4C38', hemiInt: 1.0,
-    sunPos: [14, 14, 16], keyDir: 'left', tint: 'rgba(255,162,74,0.12)', rimCol: 'rgba(255,204,128,0.50)',
-  },
-  sunrise: {
-    skyTop: '#1E3A8A', skyMid: '#7E57C2', skyHorizon: '#FF9B6A',
-    fogColor: '#F5A67E', fogDensity: 0.009,
-    sunColor: '#FFBA84', sunInt: 2.1, hemiSky: '#B39DDB', hemiGround: '#463226', hemiInt: 0.90,
-    sunPos: [22, 10, -20], keyDir: 'right', tint: 'rgba(255,155,106,0.14)', rimCol: 'rgba(255,200,150,0.46)',
-  },
-  interior: {
-    skyTop: '#26211D', skyMid: '#362E28', skyHorizon: '#4D4138',
-    fogColor: '#2E2620', fogDensity: 0.010,
-    sunColor: '#FFBC6B', sunInt: 1.45, hemiSky: '#D6C7B2', hemiGround: '#45372D', hemiInt: 0.95,
-    sunPos: [5, 14, 8], keyDir: 'left', tint: 'rgba(255,180,95,0.12)', rimCol: 'rgba(255,214,153,0.40)',
-  },
-  dramatic: {
-    skyTop: '#1E293B', skyMid: '#475569', skyHorizon: '#94A3B8',
-    fogColor: '#334155', fogDensity: 0.007,
-    sunColor: '#E2E8F0', sunInt: 2.2, hemiSky: '#BAE6FD', hemiGround: '#334155', hemiInt: 0.95,
-    sunPos: [8, 20, 14], keyDir: 'left', tint: 'rgba(186,230,253,0.12)', rimCol: 'rgba(125,211,252,0.44)',
-  },
-};
-
-function createSkyDome(moodKey) {
-  const m = MOODS[moodKey] || MOODS.daylight;
-  const geo = new THREE.SphereGeometry(180, 32, 24);
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms: {
-      topColor: { value: new THREE.Color(m.skyTop) },
-      midColor: { value: new THREE.Color(m.skyMid) },
-      horColor: { value: new THREE.Color(m.skyHorizon) },
-      isNight: { value: moodKey === 'night' ? 1.0 : 0.0 },
-    },
-    vertexShader: `
-      varying vec3 vWorldPos;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 topColor; uniform vec3 midColor; uniform vec3 horColor; uniform float isNight;
-      varying vec3 vWorldPos;
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p) {
-        vec2 i = floor(p); vec2 f = fract(p); vec2 u = f*f*(3.0-2.0*f);
-        return mix(mix(hash(i), hash(i+vec2(1,0)), u.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), u.x), u.y);
-      }
-      void main() {
-        vec3 d = normalize(vWorldPos);
-        float h = clamp(d.y, 0.0, 1.0);
-        vec3 col = mix(horColor, midColor, smoothstep(0.0, 0.28, h));
-        col = mix(col, topColor, smoothstep(0.28, 0.85, h));
-        vec2 uv = d.xz / (d.y + 0.18) * 1.4;
-        float n = noise(uv * 1.8) * 0.6 + noise(uv * 3.7) * 0.4;
-        float cloud = smoothstep(0.54, 0.61, n) * smoothstep(0.05, 0.25, h);
-        col = mix(col, vec3(0.98, 0.96, 0.93), cloud * (1.0 - isNight * 0.72) * 0.85);
-        if (isNight > 0.5) {
-          float moon = smoothstep(0.996, 0.9985, dot(d, normalize(vec3(-0.35, 0.45, -0.8))));
-          col += vec3(0.88, 0.94, 1.0) * moon;
-        }
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
-  return new THREE.Mesh(geo, mat);
-}
-
-// ---------- Soft Volumetric Additive Glow & Cone Helpers ----------
-function makeSoftGlowSprite(hexColor, opacity = 0.42) {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d');
-  const col = new THREE.Color(hexColor);
-  const r = Math.round(col.r * 255), g = Math.round(col.g * 255), b = Math.round(col.b * 255);
-  const grad = ctx.createRadialGradient(128, 128, 4, 128, 128, 126);
-  grad.addColorStop(0.0, `rgba(${r},${g},${b},${opacity})`);
-  grad.addColorStop(0.45, `rgba(${r},${g},${b},${opacity * 0.35})`);
-  grad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(c);
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-  return new THREE.Sprite(mat);
-}
-
-function makeVolumetricCone(hexColor, length = 3.0, radius = 0.88) {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d');
-  const col = new THREE.Color(hexColor);
-  const r = Math.round(col.r * 255), g = Math.round(col.g * 255), b = Math.round(col.b * 255);
-  // Radial distance gradient from flashlight tip LEFT-center (14, 128) outward along +X with soft top/bottom fade
-  const rad = ctx.createRadialGradient(14, 128, 4, 14, 128, 235);
-  rad.addColorStop(0.0, `rgba(${r},${g},${b},0.34)`);
-  rad.addColorStop(0.45, `rgba(${r},${g},${b},0.14)`);
-  rad.addColorStop(0.85, `rgba(${r},${g},${b},0.04)`);
-  rad.addColorStop(1.0, `rgba(${r},${g},${b},0)`);
-  ctx.fillStyle = rad;
-  ctx.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(c);
-  // Orient as thin billboarded volumetric beam plane anchored cleanly at origin x=0 pointing +X!
-  const geo = new THREE.PlaneGeometry(length, radius * 2.2);
-  geo.translate(length * 0.5, 0, 0);
-  const mat = new THREE.MeshBasicMaterial({
-    map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-  });
-  return new THREE.Mesh(geo, mat);
-}
-
-// ---------- Stylized 3D Architecture & Hero Props (Tooned + Outlined) ----------
-function buildStylizedBuilding(w, h, d, wallCol, roofCol, litWindows = false) {
-  const g = new THREE.Group();
-  const wallTex = makePainterlyTex('bld', wallCol, '#2A2522', 'brick', 2);
-  const body = toonBox(w, h, d, wallCol, wallTex, true);
-  body.position.y = h * 0.5;
-  g.add(body);
-  const roof = toonBox(w + 0.35, 0.38, d + 0.35, roofCol || '#334155', null, true);
-  roof.position.y = h + 0.19;
-  g.add(roof);
-  const winMat = litWindows
-    ? new THREE.MeshBasicMaterial({ color: '#FFE08A' })
-    : toonMat('#6BA3D6');
-  const rows = Math.max(2, Math.floor(h / 2.2));
-  for (let r = 0; r < rows; r++) {
-    for (const wx of [-w * 0.25, w * 0.25]) {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.05, 0.12), winMat);
-      win.position.set(wx, 1.6 + r * 2.0, d * 0.5 + 0.02);
-      addOutline(win, 30);
-      g.add(win);
-      const sill = toonBox(0.86, 0.14, 0.2, '#CBD5E1', null, true);
-      sill.position.set(wx, 1.05 + r * 2.0, d * 0.5 + 0.04);
-      g.add(sill);
-    }
-  }
-  return g;
-}
-
-function buildStylizedTree(foliageCol = '#E67E22', bare = false) {
-  const g = new THREE.Group();
-  const barkTex = makePainterlyTex('bark', '#6B4C35', '#3B2618', 'wood', 2);
-  const pts = [];
-  for (let i = 0; i <= 10; i++) {
-    const t = i / 10;
-    pts.push(new THREE.Vector2(lerp(0.62, 0.24, t) + Math.pow(1 - t, 3) * 0.32, t * 4.4));
-  }
-  const trunk = new THREE.Mesh(new THREE.LatheGeometry(pts, 12), toonMat('#75533A', barkTex));
-  trunk.castShadow = true; trunk.receiveShadow = true;
-  addOutline(trunk, 32);
-  g.add(trunk);
-  if (bare) {
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.4;
-      const br = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.16, 1.1, 7), toonMat('#6B4C35', barkTex));
-      br.position.set(Math.cos(a) * 0.28, 4.3, Math.sin(a) * 0.28);
-      br.rotation.z = -Math.cos(a) * 0.65; br.rotation.x = Math.sin(a) * 0.65;
-      g.add(br);
-    }
-  } else {
-    const fTex = makePainterlyTex('leaf', foliageCol, '#2D1E12', 'noise', 2);
-    const fMat = toonMat(foliageCol, fTex);
-    for (const [cx, cy, cz, r] of [[0, 4.9, 0, 1.65], [-0.95, 4.2, 0.4, 1.15], [0.95, 4.3, -0.3, 1.2], [0.2, 5.7, 0.2, 1.1]]) {
-      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), fMat);
-      puff.position.set(cx, cy, cz); puff.castShadow = true;
-      addOutline(puff, 38);
-      g.add(puff);
-    }
-  }
-  return g;
-}
-
-// Upgraded 3D Traffic Signal: 3 circular lamps (Red / Yellow / Green) in dark hooded housing!
-function buildTrafficLight(activeState = 'red') {
-  const g = new THREE.Group();
-  const housing = toonBox(0.72, 2.05, 0.68, '#D99B26', null, true);
-  g.add(housing);
-  const states = [
-    { name: 'red', y: 0.62, on: '#EF4444', off: '#5C1B1B' },
-    { name: 'yellow', y: 0.0, on: '#F59E0B', off: '#5C4415' },
-    { name: 'green', y: -0.62, on: '#22C55E', off: '#17492A' },
-  ];
-  for (const st of states) {
-    const isLit = st.name === activeState;
-    const visor = toonBox(0.46, 0.14, 0.24, '#1E293B', null, true);
-    visor.position.set(0, st.y + 0.22, 0.42);
-    g.add(visor);
-    const lamp = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.19, 0.19, 0.12, 16),
-      isLit ? new THREE.MeshBasicMaterial({ color: st.on }) : toonMat(st.off)
-    );
-    lamp.rotation.x = Math.PI / 2;
-    lamp.position.set(0, st.y, 0.35);
-    addOutline(lamp, 35);
-    g.add(lamp);
-    if (isLit) {
-      const halo = makeSoftGlowSprite(st.on, 0.55);
-      halo.scale.set(1.5, 1.5, 1);
-      halo.position.set(0, st.y, 0.52);
-      g.add(halo);
-    }
-  }
-  return g;
-}
-
-// Upgraded Beveled Cartoon Car: recessed dark interior, translucent tinted windows, seated interior driver (NO exterior door stickers!), spinning wheels!
-function buildCartoonCar(p) {
-  const g = new THREE.Group();
-  const col = p.color || '#D9433B';
-  const bodyMat = toonMat(col);
-
-  // Lower chassis with clean wheel wells & hood bevel
-  const lowerShape = new THREE.Shape();
-  lowerShape.moveTo(-1.58, 0.30); lowerShape.lineTo(1.58, 0.30);
-  lowerShape.quadraticCurveTo(1.74, 0.68, 1.48, 0.94);
-  lowerShape.lineTo(-1.54, 0.94);
-  lowerShape.quadraticCurveTo(-1.70, 0.58, -1.58, 0.30);
-
-  const lowerGeo = new THREE.ExtrudeGeometry(lowerShape, { depth: 1.42, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.07, bevelSegments: 2 });
-  lowerGeo.translate(0, 0, -0.71);
-  const lowerMesh = new THREE.Mesh(lowerGeo, bodyMat);
-  lowerMesh.castShadow = true; lowerMesh.receiveShadow = true;
-  addOutline(lowerMesh, 28);
-  g.add(lowerMesh);
-
-  // Roof & slender front/rear A/C pillars (creating real hollow open cabin for tinted glass & seated interior driver!)
-  const roof = toonBox(1.22, 0.12, 1.38, col, null, true);
-  roof.position.set(-0.22, 1.56, 0);
-  g.add(roof);
-  for (const px of [-0.78, 0.36]) {
-    for (const pz of [-0.62, 0.62]) {
-      const pillar = toonBox(0.11, 0.62, 0.11, col, null, true);
-      pillar.position.set(px, 1.24, pz);
-      pillar.rotation.z = px > 0 ? 0.28 : -0.22;
-      g.add(pillar);
-    }
-  }
-
-  // Dark cabin seat back & steering wheel INSIDE cabin
-  const cabinFloor = toonBox(1.18, 0.18, 1.24, '#1E293B', null, false);
-  cabinFloor.position.set(-0.22, 0.98, 0); g.add(cabinFloor);
-  const seatBack = toonBox(0.14, 0.52, 0.56, '#334155', null, true);
-  seatBack.position.set(-0.56, 1.18, 0.0); g.add(seatBack);
-
-  // Seated Driver silhouette + cel head physically INSIDE the cabin (never glued onto exterior door!)
-  if (p.driver_expr) {
-    const dc = document.createElement('canvas'); dc.width = 128; dc.height = 160;
-    const dctx = dc.getContext('2d');
-    dctx.fillStyle = p.driver_color || '#1E293B';
-    dctx.beginPath(); dctx.roundRect(30, 96, 68, 56, 16); dctx.fill();
-    dctx.fillStyle = '#F2EFE6'; dctx.strokeStyle = '#141414'; dctx.lineWidth = 7;
-    dctx.beginPath(); dctx.arc(64, 58, 38, 0, Math.PI * 2); dctx.fill(); dctx.stroke();
-    dctx.fillStyle = '#141414';
-    if (p.driver_expr === 'furious' || p.driver_expr === 'fuming_rage') {
-      dctx.lineWidth = 6; dctx.beginPath(); dctx.moveTo(38, 42); dctx.lineTo(58, 50); dctx.moveTo(90, 42); dctx.lineTo(70, 50); dctx.stroke();
-      dctx.beginPath(); dctx.arc(48, 55, 5, 0, Math.PI * 2); dctx.arc(80, 55, 5, 0, Math.PI * 2); dctx.fill();
-      dctx.fillStyle = '#F2EFE6'; dctx.lineWidth = 4; dctx.fillRect(48, 70, 32, 14); dctx.strokeRect(48, 70, 32, 14);
-    } else {
-      dctx.fillStyle = '#F2EFE6'; dctx.lineWidth = 4;
-      dctx.beginPath(); dctx.arc(50, 54, 10, 0, Math.PI * 2); dctx.fill(); dctx.stroke();
-      dctx.beginPath(); dctx.arc(78, 54, 10, 0, Math.PI * 2); dctx.fill(); dctx.stroke();
-      dctx.fillStyle = '#141414';
-      dctx.beginPath(); dctx.arc(50, 54, 4, 0, Math.PI * 2); dctx.arc(78, 54, 4, 0, Math.PI * 2); dctx.fill();
-      dctx.beginPath(); dctx.ellipse(64, 76, 10, 8, 0, 0, Math.PI * 2); dctx.fill();
-    }
-    const dtex = new THREE.CanvasTexture(dc); dtex.colorSpace = THREE.SRGBColorSpace;
-    const dMat = new THREE.MeshBasicMaterial({ map: dtex, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide });
-    const driverPlaneSide = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.70), dMat);
-    driverPlaneSide.position.set(-0.22, 1.24, 0.0);
-    const driverPlaneFront = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.70), dMat);
-    driverPlaneFront.rotation.y = Math.PI * 0.5;
-    driverPlaneFront.position.set(-0.22, 1.24, 0.0);
-    g.add(driverPlaneSide, driverPlaneFront);
-  }
-
-  // Translucent tinted front windshield, rear window & side cabin windows (placed OUTSIDE cabin z=0!)
-  const wMat = glassMat('#7DD3FC', 0.36);
-  const windF = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 1.22), wMat);
-  windF.position.set(0.45, 1.25, 0); windF.rotation.z = 0.44; g.add(windF);
-  const windB = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.54, 1.22), wMat);
-  windB.position.set(-0.88, 1.25, 0); windB.rotation.z = -0.36; g.add(windB);
-  for (const wz of [-0.66, 0.66]) {
-    const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.48, 0.04), wMat);
-    sideGlass.position.set(-0.22, 1.26, wz); g.add(sideGlass);
-  }
-
-  // Chrome/Charcoal Bumpers
-  for (const bx of [1.66, -1.66]) {
-    const bmp = toonBox(0.18, 0.20, 1.48, '#334155', null, true);
-    bmp.position.set(bx, 0.38, 0); g.add(bmp);
-  }
-
-  // Outlined Wheels + Hubcaps (tracked for spin animation!)
-  const wheelMat = toonMat('#1E293B');
-  const hubMat = metalMat('#CBD5E1', 0.65);
-  const wheelNodes = [];
-  for (const wx of [-0.94, 0.94]) {
-    for (const wz of [-0.74, 0.74]) {
-      const wg = new THREE.Group();
-      wg.position.set(wx, 0.34, wz);
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 14), wheelMat);
-      w.rotation.x = Math.PI / 2; addOutline(w, 30);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.24, 10), hubMat);
-      hub.rotation.x = Math.PI / 2;
-      const spoke = toonBox(0.24, 0.05, 0.26, '#475569', null, false);
-      wg.add(w, hub, spoke);
-      g.add(wg);
-      wheelNodes.push(wg);
-    }
-  }
-  g.userData.wheels = wheelNodes;
-
-  // Headlights (+X front) & Taillights (-X back)
-  for (const hz of [-0.46, 0.46]) {
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), new THREE.MeshBasicMaterial({ color: '#FEF08A' }));
-    hl.position.set(1.62, 0.66, hz); g.add(hl);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.16, 0.24), new THREE.MeshBasicMaterial({ color: '#EF4444' }));
-    tl.position.set(-1.62, 0.72, hz); g.add(tl);
-  }
-  if (p.police_car) {
-    const base = toonBox(0.36, 0.08, 1.0, '#1E293B', null, true);
-    base.position.set(-0.22, 1.66, 0); g.add(base);
-    const barL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.15, 0.44), new THREE.MeshBasicMaterial({ color: '#EF4444' }));
-    barL.position.set(-0.22, 1.74, -0.25); addOutline(barL, 30);
-    const barR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.15, 0.44), new THREE.MeshBasicMaterial({ color: '#3B82F6' }));
-    barR.position.set(-0.22, 1.74, 0.25); addOutline(barR, 30);
-    g.add(barL, barR);
-  }
-
-  // Note: Local car axis is +X = forward, -X = rear, +Z = passenger side.
-  // Align automatically along travel vector if move_to / to is set!
-  const dest = p.move_to || p.to;
-  if (dest && p.pos && !p.rot) {
-    const dx = dest[0] - p.pos[0], dz = dest[2] - p.pos[2];
-    if (Math.hypot(dx, dz) > 0.05) {
-      g.rotation.y = Math.atan2(-dz, dx);
-    }
-  }
-  return g;
-}
-
-// Upgraded Skeleton Sprite: warm matte room-lit bone tone (#E6DFCF, zero neon bloom!), optional real lab rolling stand or explicit ceiling chain ONLY when spec.hang === true!
-function makeSkeletonNode(spec) {
-  const canvas = document.createElement('canvas'); canvas.width = 384; canvas.height = 768;
-  const ctx = canvas.getContext('2d');
-  const cx = 192;
-  const boneCol = '#E6DFCF';
-  ctx.clearRect(0, 0, 384, 768);
-
-  if (spec.stand === true) {
-    ctx.strokeStyle = '#475569'; ctx.lineWidth = 10; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(cx - 85, 730); ctx.lineTo(cx + 85, 730);
-    ctx.moveTo(cx, 730); ctx.lineTo(cx, 48); ctx.lineTo(cx + 22, 48); ctx.stroke();
-    ctx.fillStyle = '#1E293B';
-    ctx.beginPath(); ctx.arc(cx - 75, 742, 12, 0, Math.PI * 2); ctx.arc(cx + 75, 742, 12, 0, Math.PI * 2); ctx.fill();
-  } else if (spec.hang === true) {
-    // Crisp charcoal metal hanging chain links reaching cleanly up to ceiling hook
-    ctx.strokeStyle = '#334155'; ctx.lineWidth = 5;
-    for (let cy = 6; cy <= 76; cy += 16) {
-      ctx.beginPath(); ctx.ellipse(cx, cy, 5, 9, 0, 0, Math.PI * 2); ctx.stroke();
-    }
-  }
-
-  ctx.strokeStyle = '#141414'; ctx.fillStyle = boneCol;
-  ctx.lineWidth = 14; ctx.beginPath(); ctx.moveTo(cx, 175); ctx.lineTo(cx, 395); ctx.stroke();
-  ctx.lineWidth = 6; ctx.beginPath(); ctx.ellipse(cx, 410, 48, 22, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  for (let i = 0; i < 4; i++) {
-    const ry = 225 + i * 26, rw = 52 - i * 4;
-    ctx.lineWidth = 10; ctx.strokeStyle = '#141414';
-    ctx.beginPath(); ctx.ellipse(cx, ry, rw, 11, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.lineWidth = 5; ctx.strokeStyle = boneCol;
-    ctx.beginPath(); ctx.ellipse(cx, ry, rw, 11, 0, 0, Math.PI * 2); ctx.stroke();
-  }
-  const drawBone = (x1, y1, x2, y2) => {
-    ctx.strokeStyle = '#141414'; ctx.lineWidth = 16; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo((x1 + x2) * 0.5 + 6, (y1 + y2) * 0.5, x2, y2); ctx.stroke();
-    ctx.strokeStyle = boneCol; ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo((x1 + x2) * 0.5 + 6, (y1 + y2) * 0.5, x2, y2); ctx.stroke();
-  };
-  drawBone(cx - 56, 215, cx - 84, 320); drawBone(cx - 84, 320, cx - 72, 420);
-  drawBone(cx + 56, 215, cx + 84, 320); drawBone(cx + 84, 320, cx + 72, 420);
-  drawBone(cx - 34, 422, cx - 42, 555); drawBone(cx - 42, 555, cx - 36, 680);
-  drawBone(cx + 34, 422, cx + 42, 555); drawBone(cx + 42, 555, cx + 36, 680);
-
-  ctx.fillStyle = boneCol; ctx.strokeStyle = '#141414'; ctx.lineWidth = 9;
-  ctx.beginPath(); ctx.arc(cx, 122, 58, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.fillRect(cx - 28, 152, 56, 30); ctx.strokeRect(cx - 28, 152, 56, 30);
-  ctx.fillStyle = '#141414';
-  ctx.beginPath(); ctx.arc(cx - 20, 120, 14, 0, Math.PI * 2); ctx.arc(cx + 20, 120, 14, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(cx, 134); ctx.lineTo(cx - 8, 148); ctx.lineTo(cx + 8, 148); ctx.closePath(); ctx.fill();
-  ctx.lineWidth = 4;
-  for (let tx = cx - 16; tx <= cx + 16; tx += 11) { ctx.beginPath(); ctx.moveTo(tx, 162); ctx.lineTo(tx, 180); ctx.stroke(); }
-
-  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
-  const h = spec.height || 3.4;
-  // MeshLambertMaterial or subtle darkened tint keeps bone shaded gently to match lighting
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(h * 0.5, h),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.16, side: THREE.DoubleSide })
-  );
-  mesh.position.y = h * 0.48;
-  return mesh;
-}
-
-function makeBonePileNode(spec) {
-  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 384;
-  const ctx = canvas.getContext('2d'); ctx.clearRect(0, 0, 512, 384);
-  const boneCol = '#E4DEC9';
-  const drawFemur = (x, y, ang, len) => {
-    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
-    ctx.fillStyle = boneCol; ctx.strokeStyle = '#141414'; ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.roundRect(-len * 0.5, -13, len, 26, 10); ctx.fill(); ctx.stroke();
-    for (const ex of [-len * 0.5, len * 0.5]) {
-      for (const ey of [-12, 12]) { ctx.beginPath(); ctx.arc(ex, ey, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
-    }
-    ctx.restore();
-  };
-  drawFemur(190, 265, 0.25, 210);
-  drawFemur(315, 255, -0.32, 200);
-  drawFemur(240, 220, -0.08, 220);
-  ctx.fillStyle = boneCol; ctx.strokeStyle = '#141414'; ctx.lineWidth = 9;
-  ctx.beginPath(); ctx.arc(310, 165, 58, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#141414';
-  ctx.beginPath(); ctx.arc(290, 160, 13, 0, Math.PI * 2); ctx.arc(330, 160, 13, 0, Math.PI * 2); ctx.fill();
-  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
-  const w = spec.width || 1.8;
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(w, w * 0.75),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.16, side: THREE.DoubleSide })
-  );
-  mesh.position.y = w * 0.35;
-  return mesh;
-}
-
-// Procedural Helper: Cardboard moving box with taped seam + outline
-function buildTapedBox(w, h, d, col = '#C69766') {
-  const g = new THREE.Group();
-  const bx = toonBox(w, h, d, col, makePainterlyTex('bx', col, '#8F6339', 'noise', 1), true);
-  bx.position.y = h * 0.5; g.add(bx);
-  const tape = toonBox(w + 0.02, 0.04, d * 0.22, '#E5D3B3', null, false);
-  tape.position.y = h + 0.01; g.add(tape);
-  return g;
-}
-
-function buildPalmTree(p) {
-  const g = new THREE.Group();
-  const barkTex = makePainterlyTex('pbark', '#9C6B43', '#6E4728', 'wood', 2);
-  const segs = 6;
-  for (let i = 0; i < segs; i++) {
-    const t0 = i / segs;
-    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(lerp(0.24, 0.13, t0), lerp(0.28, 0.16, t0), 0.72, 9), toonMat('#9C6B43', barkTex));
-    cyl.position.set(Math.sin(t0 * 1.1) * 0.35, 0.35 + i * 0.62, 0);
-    cyl.rotation.z = -Math.cos(t0 * 0.9) * 0.12;
-    cyl.castShadow = true; addOutline(cyl, 30); g.add(cyl);
-  }
-  const topX = Math.sin(1.0) * 0.35, topY = 0.35 + segs * 0.62 - 0.15;
-  const frondMat = toonMat(p.color || '#2E8B57');
-  for (let f = 0; f < 6; f++) {
-    const a = (f / 6) * Math.PI * 2 + 0.3;
-    const fg = new THREE.Group();
-    fg.position.set(topX, topY, 0);
-    fg.rotation.y = a;
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 0.48), frondMat);
-    leaf.position.set(0.88, 0.10, 0); leaf.rotation.z = -0.26;
-    leaf.castShadow = true; addOutline(leaf, 30); fg.add(leaf);
-    g.add(fg);
-  }
-  for (const [cx, cz] of [[0.14, 0.12], [-0.12, -0.14]]) {
-    const nut = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), toonMat('#4D321C'));
-    nut.position.set(topX + cx, topY - 0.18, cz); addOutline(nut, 35); g.add(nut);
-  }
-  return g;
-}
-
-function buildIslandDome(p) {
-  const g = new THREE.Group();
-  const r = p.radius || 2.8;
-  const sand = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r * 1.12, 0.42, 16), toonMat('#E5C78E'));
-  sand.position.y = 0.21; sand.receiveShadow = true; addOutline(sand, 32); g.add(sand);
-  const hill = new THREE.Mesh(new THREE.DodecahedronGeometry(r * 0.72, 1), toonMat('#2E8B57', makePainterlyTex('isl', '#2E8B57', '#1B5E3A', 'noise', 2)));
-  hill.scale.set(1.0, 0.68, 0.95); hill.position.y = 0.62; hill.castShadow = true; addOutline(hill, 36); g.add(hill);
-  const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(r * 0.42, 1), toonMat('#4CAF50'));
-  crown.position.set(0.15, 1.35, -0.1); addOutline(crown, 36); g.add(crown);
-  for (const [px, pz, sc] of [[-0.45, 0.25, 0.48], [0.55, -0.25, 0.44]]) {
-    const pt = buildPalmTree({ color: '#3CA368' });
-    pt.scale.setScalar(sc); pt.position.set(px, 0.95, pz); g.add(pt);
-  }
-  return g;
-}
-
-function buildWarship3D(p) {
-  const g = new THREE.Group();
-  const rock = p.rock_paint === true;
-  const camo = Number(p.camo_level ?? 0);
-  const hullCol = rock ? '#6D6862' : (p.color || '#8596AB');
-  const hullTex = makePainterlyTex(rock ? 'rockhull' : 'stlhull', hullCol, rock ? '#44403C' : '#526275', 'noise', 3);
-
-  // Sculpted tapered naval hull (+X = bow) with crisp portholes along hull side!
-  const shape = new THREE.Shape();
-  shape.moveTo(-4.4, -1.05); shape.lineTo(2.4, -1.05);
-  shape.quadraticCurveTo(4.1, -0.75, 4.9, 0.0);
-  shape.quadraticCurveTo(4.1, 0.75, 2.4, 1.05);
-  shape.lineTo(-4.4, 1.05); shape.closePath();
-  const hullGeo = new THREE.ExtrudeGeometry(shape, { depth: 1.35, bevelEnabled: true, bevelThickness: 0.10, bevelSize: 0.08, bevelSegments: 2 });
-  hullGeo.rotateX(Math.PI / 2);
-  hullGeo.translate(0, 1.35, 0);
-  const hull = new THREE.Mesh(hullGeo, toonMat(hullCol, hullTex));
-  hull.castShadow = true; hull.receiveShadow = true; addOutline(hull, 26); g.add(hull);
-  if (!rock) {
-    const wl = toonBox(7.8, 0.22, 2.16, '#DC2626', null, false);
-    wl.position.set(-0.3, 0.16, 0); g.add(wl);
-    for (const px of [-2.4, -1.1, 0.2, 1.5]) {
-      for (const pz of [-1.08, 1.08]) {
-        const ph = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 10), toonMat('#E2E8F0'));
-        ph.rotation.x = Math.PI / 2; ph.position.set(px, 0.95, pz); addOutline(ph, 35); g.add(ph);
-      }
-    }
-  }
-
-  // Main deck + bridge superstructure + funnel + mast
-  const deck = toonBox(7.2, 0.16, 1.85, rock ? '#57534E' : '#475569', null, true);
-  deck.position.set(-0.4, 1.48, 0); g.add(deck);
-  const bridge = toonBox(2.2, 1.45, 1.45, hullCol, hullTex, true);
-  bridge.position.set(-0.6, 2.25, 0); g.add(bridge);
-  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 1.4, 12), toonMat('#334155'));
-  funnel.position.set(-1.95, 2.4, 0); addOutline(funnel, 28); g.add(funnel);
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 2.8, 8), toonMat('#1E293B'));
-  mast.position.set(-0.3, 3.8, 0); g.add(mast);
-
-  // Fore & Aft naval cannon turrets + twin barrels
-  for (const tx of [2.1, -3.2]) {
-    const tur = toonBox(0.85, 0.55, 0.85, hullCol, null, true);
-    tur.position.set(tx, 1.78, 0); g.add(tur);
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 1.35, 8), toonMat('#1E293B'));
-    bar.rotation.z = tx > 0 ? -Math.PI / 2 + 0.12 : Math.PI / 2 - 0.12;
-    bar.position.set(tx + (tx > 0 ? 0.72 : -0.72), 1.86, 0);
-    addOutline(bar, 28); g.add(bar);
-  }
-
-  // Progressive Leafy Island Camouflage (camo_level 1..3)!
-  if (camo >= 1) {
-    // Camo 1: one comical small bush sticking awkwardly off fore turret
-    const bush1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68, 1), toonMat('#3CA368'));
-    bush1.position.set(2.15, 2.38, 0); addOutline(bush1, 35); g.add(bush1);
-  }
-  if (camo >= 2) {
-    for (const [bx, by, bz, r] of [[0.6, 1.9, 0.4, 0.95], [0.8, 1.9, -0.5, 0.9], [-2.0, 2.0, 0.3, 1.05], [-3.1, 2.0, 0, 0.95]]) {
-      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), toonMat('#2E8B57'));
-      m.position.set(bx, by, bz); addOutline(m, 36); g.add(m);
-    }
-  }
-  if (camo >= 3) {
-    // Total Island Transformation: dense jungle foliage canopy enveloping hull + crown palms!
-    const fTex = makePainterlyTex('camoisl', '#2E8B57', '#1B5E3A', 'noise', 2);
-    for (const [bx, by, bz, r, col] of [
-      [-0.5, 2.8, 0, 1.85, '#2E8B57'],
-      [1.7, 2.0, 0.25, 1.45, '#3CA368'],
-      [-2.4, 2.2, -0.2, 1.55, '#2E8B57'],
-      [3.3, 1.7, 0, 1.15, '#4CAF50'],
-      [-3.8, 1.75, 0.1, 1.15, '#3CA368'],
-      [-0.6, 3.6, 0.2, 1.25, '#4CAF50'],
-    ]) {
-      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), toonMat(col, fTex));
-      b.scale.set(1.1, 0.85, 1.05); b.position.set(bx, by, bz); addOutline(b, 38); g.add(b);
-    }
-    for (const [px, py, pz, sc] of [[0.9, 2.2, 0.3, 0.55], [-0.8, 3.2, -0.2, 0.62], [-2.5, 2.3, 0.2, 0.50]]) {
-      const pt = buildPalmTree({ color: '#4CAF50' });
-      pt.scale.setScalar(sc); pt.position.set(px, py, pz); g.add(pt);
-    }
-  }
-
-  // White bow wake triangle (only when moving / not anchored)
-  if (!p.still) {
-    const wake = toonBox(1.8, 0.04, 1.6, '#E2E8F0', null, false);
-    wake.rotation.y = Math.PI / 4; wake.position.set(4.5, 0.05, 0); g.add(wake);
-  }
-
-  const dest = p.move_to || p.to;
-  if (dest && p.pos && !p.rot) {
-    const dx = dest[0] - p.pos[0], dz = dest[2] - p.pos[2];
-    if (Math.hypot(dx, dz) > 0.05) g.rotation.y = Math.atan2(-dz, dx);
-  }
-  return g;
-}
-
-function buildPlane3D(p) {
-  const g = new THREE.Group();
-  const col = p.color || '#6B7280';
-  // Fuselage along +X nose
-  const fuse = toonBox(2.9, 0.58, 0.58, col, null, true);
-  g.add(fuse);
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 10), toonMat('#334155'));
-  nose.rotation.z = -Math.PI / 2; nose.position.set(1.85, 0, 0); addOutline(nose, 30); g.add(nose);
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.34, 0.44), glassMat('#BAE6FD', 0.48));
-  canopy.position.set(0.25, 0.42, 0); addOutline(canopy, 30); g.add(canopy);
-  // Swept wings + crimson Hinomaru roundels
-  const wing = toonBox(1.05, 0.10, 4.4, col, null, true);
-  wing.position.set(0.35, -0.05, 0); g.add(wing);
-  const tailW = toonBox(0.55, 0.08, 1.55, col, null, true);
-  tailW.position.set(-1.35, 0.08, 0); g.add(tailW);
-  const vFin = toonBox(0.65, 0.72, 0.08, col, null, true);
-  vFin.position.set(-1.35, 0.45, 0); g.add(vFin);
-  const redMat = new THREE.MeshBasicMaterial({ color: '#DC2626' });
-  for (const wz of [-1.45, 1.45]) {
-    const r = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.13, 14), redMat);
-    r.position.set(0.35, -0.04, wz); g.add(r);
-  }
-  const fRed = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.62, 14), redMat);
-  fRed.rotation.x = Math.PI / 2; fRed.position.set(-0.55, 0.02, 0); g.add(fRed);
-
-  // Spinning Propeller Assembly
-  const propG = new THREE.Group();
-  propG.position.set(2.30, 0, 0);
-  const blade1 = toonBox(0.06, 1.45, 0.14, '#1E293B', null, false);
-  const blade2 = toonBox(0.06, 0.14, 1.45, '#1E293B', null, false);
-  propG.add(blade1, blade2);
-  g.add(propG);
-  g.userData.propeller = propG;
-
-  const dest = p.move_to || p.to;
-  if (dest && p.pos && !p.rot) {
-    const dx = dest[0] - p.pos[0], dz = dest[2] - p.pos[2];
-    if (Math.hypot(dx, dz) > 0.05) g.rotation.y = Math.atan2(-dz, dx);
-  }
-  return g;
-}
-
-async function buildProp(p) {
-  const g = new THREE.Group();
-  const kind = (p.kind || 'box').toLowerCase();
-  const col = p.color || '#8b5e34';
-
-  if (kind === 'glb' && p.model) {
-    try {
-      const gltf = await gltfLoader.loadAsync(`/assets/models/${p.model}`);
-      gltf.scene.traverse((obj) => {
-        if (obj.isMesh) {
-          obj.castShadow = true; obj.receiveShadow = true;
-          const prevCol = obj.material?.color ? obj.material.color.clone() : new THREE.Color(col);
-          obj.material = toonMat(prevCol);
-          addOutline(obj, 28);
-        }
-      });
-      g.add(gltf.scene);
-    } catch (e) {
-      g.add(buildTapedBox(0.9, 0.9, 0.9, col));
-    }
-  } else if (kind === 'skeleton') {
-    g.add(makeSkeletonNode(p));
-    g.userData.sway = p.sway === true;
-  } else if (kind === 'bone_pile') {
-    g.add(makeBonePileNode(p));
-  } else if (kind === 'car_3d') {
-    const car = buildCartoonCar(p);
-    g.add(car);
-    g.userData.wheels = car.userData.wheels || [];
-  } else if (kind === 'tree' || kind === 'dead_tree') {
-    g.add(buildStylizedTree(p.color || '#3E7B42', kind === 'dead_tree'));
-  } else if (kind === 'palm_tree') {
-    g.add(buildPalmTree(p));
-  } else if (kind === 'island_dome') {
-    g.add(buildIslandDome(p));
-  } else if (kind === 'warship_3d') {
-    g.add(buildWarship3D(p));
-    if (!p.freeze) g.userData.bob = true;
-  } else if (kind === 'plane_3d') {
-    const pl = buildPlane3D(p);
-    g.add(pl);
-    g.userData.propeller = pl.userData.propeller;
-  } else if (kind === 'shadow_wing') {
-    // Ground-projected dark bomber silhouette shadow crossing deck/sea!
-    const sg = new THREE.Group();
-    const sMat = new THREE.MeshBasicMaterial({ color: '#0F172A', transparent: true, opacity: 0.48, depthWrite: false });
-    const fSh = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.04, 0.9), sMat);
-    const wSh = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.04, 6.4), sMat);
-    const tSh = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 2.2), sMat); tSh.position.x = -1.6;
-    sg.add(fSh, wSh, tSh); g.add(sg);
-    const dest = p.move_to || p.to;
-    if (dest && p.pos && !p.rot) g.rotation.y = Math.atan2(-(dest[2] - p.pos[2]), dest[0] - p.pos[0]);
-  } else if (kind === 'crate') {
-    g.add(buildTapedBox(0.95, 0.95, 0.95, col));
-  } else if (kind === 'sandbag_wall') {
-    const bagMat = toonMat(p.color || '#C2A882', makePainterlyTex('bag', '#C2A882', '#8F7858', 'noise', 1));
-    const cols = p.width || 6;
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < cols; c++) {
-        const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.20, 0.46, 4, 8), bagMat);
-        bag.rotation.z = Math.PI / 2; bag.scale.set(1.0, 1.0, 1.3);
-        bag.position.set((c - (cols - 1) / 2) * 0.78 + (r % 2) * 0.25, 0.18 + r * 0.29, 0);
-        bag.castShadow = true; bag.receiveShadow = true; addOutline(bag, 36); g.add(bag);
-      }
-    }
-  } else if (kind === 'table' || kind === 'desk' || kind === 'map_table') {
-    const tex = makePainterlyTex('tbl', '#7C5333', '#3D2411', 'wood', 2);
-    const top = toonBox(2.8, 0.16, 1.5, '#8C5E3A', tex, true);
-    top.position.y = 1.0; g.add(top);
-    for (const lx of [-1.2, 1.2]) for (const lz of [-0.6, 0.6]) {
-      const leg = toonBox(0.14, 1.0, 0.14, '#4D321C', null, true);
-      leg.position.set(lx, 0.5, lz); g.add(leg);
-    }
-  } else {
-    const size = p.size || [1, 1, 1];
-    const geo = kind === 'sphere' ? new THREE.SphereGeometry(size[0] * 0.5, 16, 12)
-      : kind === 'cylinder' ? new THREE.CylinderGeometry(size[0] * 0.5, size[0] * 0.5, size[1], 14)
-      : kind === 'cone' ? new THREE.ConeGeometry(size[0] * 0.5, size[1], 14)
-      : new THREE.BoxGeometry(size[0], size[1], size[2]);
-    const mesh = new THREE.Mesh(geo, toonMat(col));
-    mesh.position.y = size[1] * 0.5; mesh.castShadow = true; mesh.receiveShadow = true;
-    addOutline(mesh, 26); g.add(mesh);
-  }
-
-  if (p.pos) g.position.set(p.pos[0], p.pos[1], p.pos[2]);
-  if (p.rot) g.rotation.set(p.rot[0] || 0, p.rot[1] || 0, p.rot[2] || 0);
-  if (p.scale) {
-    const s = Array.isArray(p.scale) ? p.scale : [p.scale, p.scale, p.scale];
-    g.scale.set(s[0], s[1], s[2]);
-  }
-  g.userData.spec = p;
-  return g;
-}
-
-// ---------- Unified 3D Stylized Environment Sets (100% Toon/Matte + Rich Furniture + 3-Layer Depth) ----------
-async function buildEnvironment(envName, shot, scene) {
-  const env = (envName || 'intersection').toLowerCase();
-  const moodKey = shot.mood || 'daylight';
-
-  if (env === 'intersection' || env === 'road_chase') {
-    const isAutumn = env === 'road_chase';
-    const roadTex = makePainterlyTex('asphalt', '#3F4652', '#2B303A', 'noise', 10);
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 90), matteMat('#434B57', roadTex, 0.94));
-    road.rotation.x = -Math.PI / 2; road.receiveShadow = true; scene.add(road);
-
-    const stripeMat = toonMat('#F5C542');
-    for (const sx of [-0.14, 0.14]) {
-      const line = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.02, 70), stripeMat);
-      line.position.set(sx, 0.015, -18); scene.add(line);
-    }
-    const cwMat = toonMat('#E8E4DA');
-    for (let cx = -3.8; cx <= 3.8; cx += 0.95) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.02, 2.2), cwMat);
-      bar.position.set(cx, 0.02, -4.5); scene.add(bar);
-    }
-
-    const swTex = makePainterlyTex('sw', '#9CA3AF', '#6B7280', 'tile', 8);
-    for (const side of [-1, 1]) {
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(16, 0.24, 90), toonMat('#9CA3AF', swTex));
-      sw.position.set(side * 12, 0.12, -18); sw.receiveShadow = true; scene.add(sw);
-    }
-
-    // 3-Lamp Traffic Signal overhead (Red/Yellow/Green circular bulbs!)
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 6.2, 10), matteMat('#334155', null, 0.88));
-    pole.position.set(4.5, 3.1, -6.5); addOutline(pole, 30); scene.add(pole);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 5.2, 8), matteMat('#334155', null, 0.88));
-    arm.rotation.z = Math.PI / 2; arm.position.set(2.0, 5.8, -6.5); scene.add(arm);
-    const sig = buildTrafficLight(shot.signal || 'red');
-    sig.position.set(-0.2, 5.1, -6.5); scene.add(sig);
-
-    // Streetlight poles + benches on sidewalks for rich world detail
-    const bColors = ['#B85D43', '#5E7C9E', '#C98A4B', '#7C6253'];
-    for (let z = -6; z >= -36; z -= 8.5) {
-      if (isAutumn) {
-        for (const sx of [-6.2, 6.2]) {
-          const t = buildStylizedTree(sx < 0 ? '#E86A28' : '#F2A33C', false);
-          t.position.set(sx, 0.2, z); scene.add(t);
-        }
-        const h1 = buildStylizedBuilding(4.5, 4.2, 4.5, '#D4C3A3', '#6E493A', false);
-        h1.position.set(-10.5, 0.2, z); scene.add(h1);
-        const h2 = buildStylizedBuilding(4.5, 4.2, 4.5, '#A9C2C9', '#505E6B', false);
-        h2.position.set(10.5, 0.2, z); scene.add(h2);
-      } else {
-        const bL = buildStylizedBuilding(5.2, 8.5 + (Math.abs(z) % 5), 5.5, bColors[Math.abs(z) % 4], '#334155', moodKey === 'night');
-        bL.position.set(-7.8, 0.2, z); scene.add(bL);
-        const bR = buildStylizedBuilding(5.2, 7.5 + (Math.abs(z + 3) % 5), 5.5, bColors[(Math.abs(z) + 1) % 4], '#334155', moodKey === 'night');
-        bR.position.set(7.8, 0.2, z); scene.add(bR);
-      }
-    }
-
-    // FOREGROUND OCCLUDERS (Layer 1 — bollards, safety cones & curb visibly inside 9:16 crop!)
-    const bollardMat = toonMat('#D97706');
-    const coneMat = toonMat('#EA580C');
-    const stripeW = toonMat('#F8FAFC');
-    for (const fx of [-1.05, 1.08]) {
-      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.82, 10), bollardMat);
-      bollard.position.set(fx, 0.41, 3.8); bollard.castShadow = true; addOutline(bollard, 30); scene.add(bollard);
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.14, 10), stripeW);
-      band.position.set(fx, 0.66, 3.8); scene.add(band);
-    }
-    if (isAutumn) {
-      for (const pz of [2.5, -1.5, -5.5]) {
-        const pylon = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.68, 10), coneMat);
-        pylon.position.set(1.65, 0.34, pz); addOutline(pylon, 30); scene.add(pylon);
-      }
-    }
-    const fgCurb = toonBox(8, 0.22, 0.55, '#64748B', null, true);
-    fgCurb.position.set(0, 0.11, 4.1); scene.add(fgCurb);
-  } else if (env === 'car_trunk_interior') {
-    // 100% Matte/Toon night street + beveled outlined sedan with clean dark trunk cavity (ZERO giant orange blocks or specular glare!)
-    const roadTex = makePainterlyTex('asphalt_n', '#272D38', '#161A22', 'noise', 10);
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(40, 60), matteMat('#2A313E', roadTex, 0.94));
-    road.rotation.x = -Math.PI / 2; road.receiveShadow = true; scene.add(road);
-
-    for (let z = -12; z >= -34; z -= 10) {
-      const bL = buildStylizedBuilding(5.5, 9, 5, '#4A3631', '#1E293B', true); bL.position.set(-7.5, 0, z); scene.add(bL);
-      const bR = buildStylizedBuilding(5.5, 9, 5, '#3E4A59', '#1E293B', true); bR.position.set(7.5, 0, z); scene.add(bR);
-    }
-    // Streetlamp pole on distant right
-    const sPole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 6.2, 8), toonMat('#334155'));
-    sPole.position.set(3.2, 3.1, -9); scene.add(sPole);
-    const lampGlow = makeSoftGlowSprite('#FF9B3D', 0.45);
-    lampGlow.scale.set(3.2, 3.2, 1); lampGlow.position.set(2.5, 6.0, -9); scene.add(lampGlow);
-
-    // Hero Open Trunk Sedan (matte toon navy-slate, crisp ink outlines, NO bright red chest-level box!)
-    const trunkBox = toonBox(3.4, 1.15, 3.6, '#273549', null, true);
-    trunkBox.position.set(0.6, 0.62, -0.5); scene.add(trunkBox);
-    const carpTex = makePainterlyTex('carp', '#434B5E', '#2D3342', 'noise', 3);
-    const trunkFloor = toonBox(2.9, 0.16, 1.85, '#434B5E', carpTex, true);
-    trunkFloor.position.set(0.6, 1.18, 0.85); scene.add(trunkFloor);
-    for (const sx of [-0.90, 2.10]) {
-      const sidePanel = toonBox(0.18, 0.72, 1.85, '#273549', null, true);
-      sidePanel.position.set(sx, 1.48, 0.85); scene.add(sidePanel);
-    }
-    // Props inside trunk (spare tire rim & rag)
-    const toolBag = toonBox(0.65, 0.32, 0.45, '#7C2D12', null, true);
-    toolBag.position.set(-0.35, 1.38, 0.55); scene.add(toolBag);
-
-    // Raised hinged hatchback lid overhead (matte toon)
-    const lid = toonBox(3.2, 0.16, 1.9, '#273549', null, true);
-    lid.rotation.x = -1.02; lid.position.set(0.6, 2.75, 0.20); scene.add(lid);
-    // Subtle dark license-plate & recessed dark ruby taillight strips mounted flush at outer corners (not in front of cop!)
-    const plate = toonBox(0.75, 0.36, 0.06, '#E2E8F0', null, true);
-    plate.position.set(0.6, 0.78, 1.80); scene.add(plate);
-    const bumper = toonBox(3.46, 0.72, 0.42, '#1E293B', null, true);
-    bumper.position.set(0.6, 0.56, 1.72); scene.add(bumper);
-
-    // Soft diffused fill light inside trunk (zero glaring specular hotspot!)
-    const trunkFill = new THREE.PointLight('#FFE4A0', 3.5, 10, 1.5);
-    trunkFill.position.set(0.6, 2.35, 1.1); scene.add(trunkFill);
-
-    // FOREGROUND OCCLUDERS (Layer 1): Low curb + traffic cone on right foreground!
-    const fgCone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.72, 10), toonMat('#EA580C'));
-    fgCone.position.set(2.4, 0.36, 4.4); addOutline(fgCone, 30); scene.add(fgCone);
-    const fgCurb = toonBox(6.5, 0.22, 0.6, '#475569', null, true);
-    fgCurb.position.set(-1.2, 0.11, 4.6); scene.add(fgCurb);
-  } else if (env === 'storage_unit') {
-    const concTex = makePainterlyTex('conc', '#646B75', '#424852', 'noise', 6);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 28), matteMat('#606873', concTex, 0.94));
-    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-
-    const wallTex = makePainterlyTex('corrug', '#7B8491', '#4C5461', 'wood', 4);
-    const backW = toonBox(8.5, 5.2, 0.3, '#858E9B', wallTex, true);
-    backW.position.set(0, 2.6, -4.5); scene.add(backW);
-    for (const sx of [-4.2, 4.2]) {
-      const sw = toonBox(0.3, 5.2, 8.5, '#737C8A', wallTex, true);
-      sw.position.set(sx, 2.6, -0.3); scene.add(sw);
-    }
-    const ceil = toonBox(8.8, 0.3, 8.8, '#475569', null, false);
-    ceil.position.set(0, 5.2, -0.3); scene.add(ceil);
-
-    // Rolled-up metal door + hanging bulb
-    const rollDoor = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 7.6, 16), toonMat('#94A3B8'));
-    rollDoor.rotation.z = Math.PI / 2; rollDoor.position.set(0, 4.65, 3.8); addOutline(rollDoor, 30); scene.add(rollDoor);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), new THREE.MeshBasicMaterial({ color: '#FFF3C4' }));
-    bulb.position.set(0.2, 4.45, -1.2); scene.add(bulb);
-    const bulbLight = new THREE.PointLight('#FFE2A8', 6.0, 14, 1.5);
-    bulbLight.position.set(0.2, 4.15, -1.2); scene.add(bulbLight);
-    const bulbGlow = makeSoftGlowSprite('#FFBC6B', 0.42); bulbGlow.scale.set(2.4, 2.4, 1); bulbGlow.position.set(0.2, 4.45, -1.2); scene.add(bulbGlow);
-
-    // RICH STORAGE PROPS (6+ items): steel wire shelving rack + taped boxes + plastic totes + trash bags + toolbox!
-    const rackFrame = toonBox(1.8, 3.2, 0.85, '#475569', null, true);
-    rackFrame.position.set(-2.9, 1.6, -3.2); scene.add(rackFrame);
-    for (const sy of [0.85, 1.9, 2.95]) {
-      const shelfBox = buildTapedBox(1.1, 0.65, 0.72, sy === 1.9 ? '#D97706' : '#C69766');
-      shelfBox.position.set(-2.9, sy, -3.1); scene.add(shelfBox);
-    }
-    for (const [bx, by, bz, s] of [[2.8, 0, -2.8, 1.2], [2.7, 1.2, -2.7, 0.9], [1.6, 0, -3.3, 1.0], [-1.3, 0, -3.5, 0.9]]) {
-      const cb = buildTapedBox(s * 1.1, s, s, '#C69766');
-      cb.position.set(bx, by, bz); scene.add(cb);
-    }
-    // Red toolbox + coiled cables + matte black garbage bags
-    const tbox = toonBox(0.85, 0.42, 0.48, '#DC2626', null, true);
-    tbox.position.set(-2.2, 0.21, -1.2); scene.add(tbox);
-    const bagMat = toonMat('#1E293B');
-    for (const [tx, tz] of [[2.3, -1.5], [2.7, -0.9]]) {
-      const bag = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 1), bagMat);
-      bag.scale.set(1.0, 1.15, 0.9); bag.position.set(tx, 0.42, tz); addOutline(bag, 34); scene.add(bag);
-    }
-
-    // FOREGROUND OCCLUDERS: Concrete doorway pillars + stacked crate in bottom-left
-    for (const sx of [-4.0, 4.0]) {
-      const pil = toonBox(1.0, 5.5, 1.0, '#475569', null, true);
-      pil.position.set(sx, 2.75, 4.0); scene.add(pil);
-    }
-    const fgBox = buildTapedBox(1.05, 0.85, 1.05, '#B78552');
-    fgBox.position.set(-2.3, 0, 4.5); scene.add(fgBox);
-  } else if (env === 'alley_dumpster') {
-    const cobTex = makePainterlyTex('cob', '#82786F', '#514A43', 'brick', 8);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 50), matteMat('#82786F', cobTex, 0.94));
-    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-
-    for (let z = -4; z >= -26; z -= 8) {
-      const bL = buildStylizedBuilding(5.5, 9.5, 6.5, '#9A4B3C', '#3B2F2F', false); bL.position.set(-6.4, 0, z); scene.add(bL);
-      const bR = buildStylizedBuilding(5.5, 9.5, 6.5, '#B06A4B', '#3B2F2F', false); bR.position.set(6.4, 0, z); scene.add(bR);
-    }
-    for (const lz of [-3.5, -10.5]) {
-      const lg = makeSoftGlowSprite('#FFAE52', 0.38); lg.scale.set(2.0, 2.0, 1); lg.position.set(-3.4, 3.6, lz); scene.add(lg);
-    }
-    const alleyFill = new THREE.PointLight('#FFD59E', 5.0, 20, 1.5);
-    alleyFill.position.set(0.0, 4.2, 2.8); scene.add(alleyFill);
-
-    // Outlined Green Ribbed Dumpster + trash sacks + recycling crate nearby!
-    const dumpMatTex = makePainterlyTex('dmp', '#3D8B5E', '#255B3B', 'noise', 2);
-    const dumpBody = toonBox(2.6, 1.65, 1.8, '#3D8B5E', dumpMatTex, true);
-    dumpBody.position.set(-1.55, 0.85, 0.2); scene.add(dumpBody);
-    for (const rx of [-2.3, -1.55, -0.8]) {
-      const rib = toonBox(0.14, 1.48, 1.9, '#2A6B46', null, true);
-      rib.position.set(rx, 0.84, 0.2); scene.add(rib);
-    }
-    const rim = toonBox(2.74, 0.14, 1.92, '#52B788', null, true);
-    rim.position.set(-1.55, 1.68, 0.2); scene.add(rim);
-    const dumpLid = toonBox(2.7, 0.14, 1.85, '#334155', null, true);
-    dumpLid.rotation.z = 0.48; dumpLid.position.set(-2.05, 2.25, 0.2); scene.add(dumpLid);
-
-    // Trash sacks & cardboard recycling pile behind dumpster
-    for (const [bx, bz] of [[-0.05, -0.8], [0.45, -1.2]]) {
-      const sack = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 1), toonMat('#1E293B'));
-      sack.position.set(bx, 0.38, bz); addOutline(sack, 34); scene.add(sack);
-    }
-
-    // FOREGROUND OCCLUDERS: Wooden pallet + rolling metal trash can
-    const pallet = toonBox(0.22, 1.5, 1.3, '#8C6239', makePainterlyTex('pal', '#8C6239', '#4D3219', 'wood', 1), true);
-    pallet.rotation.z = -0.18; pallet.position.set(-2.7, 0.75, 4.3); scene.add(pallet);
-    const fgTrash = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.34, 0.9, 12), toonMat('#475569'));
-    fgTrash.position.set(2.3, 0.45, 4.5); addOutline(fgTrash, 30); scene.add(fgTrash);
-  } else if (env === 'home_hallway') {
-    // Matte oak floor + hallway runner rug + baseboards + coat rack + potted plant + photos + cozy doorway + brass hook!
-    const woodTex = makePainterlyTex('oak', '#A66F41', '#694020', 'wood', 6);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(16, 22), matteMat('#A87042', woodTex, 0.90));
-    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-
-    // Woven terracotta/cream runner rug down hallway center
-    const rugBase = toonBox(2.4, 0.03, 7.6, '#B45309', makePainterlyTex('rug', '#B45309', '#78350F', 'tile', 3), true);
-    rugBase.position.set(0.0, 0.02, -0.6); scene.add(rugBase);
-    const rugTrim = toonBox(2.55, 0.02, 7.75, '#FDE68A', null, false);
-    rugTrim.position.set(0.0, 0.012, -0.6); scene.add(rugTrim);
-
-    const wallMat = toonMat('#EADCCB');
-    const wainscotMat = toonMat('#F5EFE4');
-    const baseMat = toonMat('#D6CBB8');
-    for (const sx of [-4.2, 4.2]) {
-      const w = toonBox(0.3, 6.8, 16, '#EADCCB', null, false);
-      w.position.set(sx, 3.4, -1.5); scene.add(w);
-      const ws = toonBox(0.36, 1.9, 16, '#F5EFE4', null, false);
-      ws.position.set(sx, 0.95, -1.5); scene.add(ws);
-      const bb = toonBox(0.40, 0.24, 16, '#D6CBB8', null, false);
-      bb.position.set(sx, 0.12, -1.5); scene.add(bb);
-    }
-
-    // Recessed room & beveled doorway frame
-    const roomFloor = new THREE.Mesh(new THREE.PlaneGeometry(16, 12), matteMat('#9A6438', woodTex, 0.92));
-    roomFloor.rotation.x = -Math.PI / 2; roomFloor.position.set(0, 0.01, -9.0); scene.add(roomFloor);
-    const roomBack = toonBox(10, 6.8, 0.3, '#DFCBB4', null, false);
-    roomBack.position.set(0, 3.4, -12.0); scene.add(roomBack);
-    for (const dx of [-3.1, 3.1]) {
-      const sideArch = toonBox(2.6, 6.8, 0.45, '#EADCCB', null, false);
-      sideArch.position.set(dx, 3.4, -5.5); scene.add(sideArch);
-    }
-    const headerArch = toonBox(8.6, 2.2, 0.45, '#EADCCB', null, false);
-    headerArch.position.set(0, 5.7, -5.5); scene.add(headerArch);
-    for (const px of [-1.85, 1.85]) {
-      const jamb = toonBox(0.24, 4.6, 0.55, '#F5EFE4', null, true);
-      jamb.position.set(px, 2.3, -5.48); scene.add(jamb);
-    }
-    const lintel = toonBox(4.0, 0.28, 0.55, '#F5EFE4', null, true);
-    lintel.position.set(0, 4.65, -5.48); scene.add(lintel);
-
-    // Console table + vase + framed photo + shaded table lamp (soft matte, zero floor mirror blowout!)
-    const sideTbl = toonBox(1.2, 1.15, 0.85, '#7C4D2B', woodTex, true);
-    sideTbl.position.set(2.4, 0.58, -4.6); scene.add(sideTbl);
-    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.55, 12), toonMat('#FDE68A'));
-    shade.position.set(2.4, 1.62, -4.6); addOutline(shade, 30); scene.add(shade);
-    const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.14, 0.42, 10), toonMat('#475569'));
-    lampStem.position.set(2.4, 1.25, -4.6); scene.add(lampStem);
-    const lSprite = makeSoftGlowSprite('#FFBE6B', 0.25); lSprite.scale.set(1.2, 1.2, 1); lSprite.position.set(2.4, 1.62, -4.5); scene.add(lSprite);
-
-    // Potted houseplant next to doorway + framed pictures on left wall
-    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.20, 0.52, 10), toonMat('#B45309'));
-    pot.position.set(-2.45, 0.26, -4.2); addOutline(pot, 30); scene.add(pot);
-    for (const [lx, ly, lz] of [[-2.45, 0.78, -4.2], [-2.65, 0.70, -4.1], [-2.25, 0.72, -4.3]]) {
-      const leaf = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), toonMat('#2E7D32'));
-      leaf.position.set(lx, ly, lz); addOutline(leaf, 35); scene.add(leaf);
-    }
-    for (const pz of [-0.5, -2.5]) {
-      const frm = toonBox(0.12, 1.35, 1.05, '#7C4D2B', null, true);
-      frm.position.set(-4.0, 3.1, pz); scene.add(frm);
-      const art = toonBox(0.14, 1.1, 0.8, '#7FB3D5', null, false);
-      art.position.set(-3.98, 3.1, pz); scene.add(art);
-    }
-    const rackPost = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 2.8, 10), toonMat('#6E4423', woodTex));
-    rackPost.position.set(3.2, 1.4, -2.2); addOutline(rackPost, 30); scene.add(rackPost);
-    const beam = toonBox(0.55, 0.45, 10, '#6E4423', woodTex, true);
-    beam.position.set(1.0, 5.4, -0.5); scene.add(beam);
-    const hook = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.04, 8, 12, Math.PI * 1.4), toonMat('#EAB308'));
-    hook.position.set(1.0, 5.05, 0.0); scene.add(hook);
-
-    // FOREGROUND OCCLUDERS: Doorway trim & foreground oak console edge
-    for (const sx of [-3.7, 3.7]) {
-      const trim = toonBox(0.5, 6.8, 0.5, '#F5EFE4', null, true);
-      trim.position.set(sx, 3.4, 4.4); scene.add(trim);
-    }
-    const fgTable = toonBox(1.4, 1.25, 1.0, '#7C4D2B', woodTex, true);
-    fgTable.position.set(-2.5, 0.62, 4.6); scene.add(fgTable);
-  } else if (env === 'forensics_lab') {
-    const tileTex = makePainterlyTex('tile', '#DCE6ED', '#B0C4D4', 'tile', 6);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 22), matteMat('#DAE6EE', tileTex, 0.90));
-    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-
-    const wallMat = toonMat('#CBD8E3', makePainterlyTex('wtile', '#CBD8E3', '#9AB0C2', 'tile', 4));
-    const backW = toonBox(14, 6.8, 0.3, '#CBD8E3', makePainterlyTex('wtile2', '#CBD8E3', '#9AB0C2', 'tile', 4), false);
-    backW.position.set(0, 3.4, -5.5); scene.add(backW);
-    for (const sx of [-5.8, 5.8]) {
-      const sw = toonBox(0.3, 6.8, 16, '#CBD8E3', null, false);
-      sw.position.set(sx, 3.4, 0); scene.add(sw);
-    }
-
-    // RICH LAB PROPS (6+ items): matte steel counter, specimen cabinet with shelves, X-ray lightbox on back wall, microscope, clipboard/folders, rolling cart!
-    const counter = toonBox(7.2, 1.35, 1.4, '#94A3B8', null, true);
-    counter.position.set(0, 0.68, -4.2); scene.add(counter);
-    const cabinet = toonBox(1.8, 3.8, 0.9, '#64748B', null, true);
-    cabinet.position.set(-3.1, 1.9, -4.2); scene.add(cabinet);
-    const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.8, 0.08), glassMat('#BAE6FD', 0.45));
-    cabGlass.position.set(-3.1, 2.2, -3.72); addOutline(cabGlass, 30); scene.add(cabGlass);
-
-    // Back-wall X-Ray Lightbox (subtle humorous skeletal torso graphic!)
-    const xrayBox = toonBox(2.2, 1.5, 0.16, '#334155', null, true);
-    xrayBox.position.set(0.0, 3.2, -5.30); scene.add(xrayBox);
-    const xrayScreen = new THREE.Mesh(new THREE.BoxGeometry(1.95, 1.25, 0.04), new THREE.MeshBasicMaterial({ color: '#BAE6FD' }));
-    xrayScreen.position.set(0.0, 3.2, -5.20); scene.add(xrayScreen);
-    const clip = toonBox(0.45, 0.08, 0.6, '#B45309', null, true);
-    clip.position.set(2.2, 1.40, -3.9); scene.add(clip);
-    const micro = toonBox(0.32, 0.56, 0.36, '#334155', null, true);
-    micro.position.set(-1.2, 1.62, -3.9); scene.add(micro);
-
-    const lampDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.2, 18), toonMat('#E0F2FE'));
-    lampDisc.position.set(0, 5.1, -0.5); addOutline(lampDisc, 30); scene.add(lampDisc);
-    const labLight = new THREE.PointLight('#E0F2FE', 4.5, 18, 1.5); labLight.position.set(0, 4.8, 0.5); scene.add(labLight);
-
-    // FOREGROUND OCCLUDER: Lab cart edge in bottom-left foreground
-    const fgCounter = toonBox(2.4, 1.15, 1.2, '#64748B', null, true);
-    fgCounter.position.set(-2.3, 0.58, 4.6); scene.add(fgCounter);
-  } else if (env === 'ocean_warship') {
-    const seaTex = makePainterlyTex('sea', '#1E4E8C', '#163A6B', 'noise', 12);
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), matteMat('#1E4E8C', seaTex, 0.92));
-    sea.rotation.x = -Math.PI / 2; sea.receiveShadow = true; scene.add(sea);
-    for (let wz = -18; wz <= 14; wz += 6) {
-      const foam = toonBox(48, 0.05, 0.25, '#93C5FD', null, false);
-      foam.position.set((wz % 12) - 4, 0.03, wz); scene.add(foam);
-    }
-    if (shot.harbor) {
-      // Australian Port Pier + Striped Lighthouse in background right!
-      const pier = toonBox(12, 1.2, 4.5, '#785337', makePainterlyTex('pier', '#785337', '#4A2F1B', 'wood', 3), true);
-      pier.position.set(5.5, 0.6, -9.5); scene.add(pier);
-      for (let py = 0; py < 4; py++) {
-        const ring = new THREE.Mesh(new THREE.CylinderGeometry(lerp(0.85, 0.52, py / 4), lerp(0.95, 0.60, py / 4), 1.3, 14), toonMat(py % 2 === 0 ? '#DC2626' : '#F8FAFC'));
-        ring.position.set(3.8, 1.85 + py * 1.3, -9.2); addOutline(ring, 30); scene.add(ring);
-      }
-      const lTop = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.6, 12), new THREE.MeshBasicMaterial({ color: '#FEF08A' }));
-      lTop.position.set(3.8, 6.7, -9.2); scene.add(lTop);
-    } else {
-      for (const [ix, iz, sc] of [[-12, -26, 2.2], [11, -30, 2.6], [-2, -38, 3.0]]) {
-        const isl = buildIslandDome({ radius: 2.6 });
-        isl.scale.setScalar(sc); isl.position.set(ix, 0, iz); scene.add(isl);
-      }
-    }
-    // FOREGROUND OCCLUDER: Stylized ocean wave swell + foreground rock/post buoys in corners
-    const swell = toonBox(22, 0.45, 0.9, '#2563EB', null, true);
-    swell.position.set(0, 0.20, 5.2); scene.add(swell);
-    for (const [bx, bz] of [[-1.6, 4.7], [1.65, 4.8]]) {
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 0), toonMat('#334155'));
-      rock.position.set(bx, 0.28, bz); addOutline(rock, 30); scene.add(rock);
-    }
-  } else if (env === 'warship_deck') {
-    // Rich Steel Foredeck Stage + Turret Gun + Bridge House + Rope Coils + Paint Buckets + Railing Occluder!
-    const rock = shot.rock_paint === true;
-    const camo = Number(shot.camo_level ?? 0);
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), matteMat('#1E4E8C', makePainterlyTex('dsea', '#1E4E8C', '#163A6B', 'noise', 10), 0.92));
-    sea.rotation.x = -Math.PI / 2; sea.position.y = -1.6; scene.add(sea);
-
-    const hullCol = rock ? '#6D6862' : '#7D8B9D';
-    const deck = toonBox(12, 1.8, 12, '#6B7787', makePainterlyTex('dck', '#6B7787', '#475569', 'wood', 4), true);
-    deck.position.set(0, -0.9, 0); scene.add(deck);
-
-    // Rich Bridge Superstructure: upper bridge tier, doorway hatch, brass portholes, smokestack & signal mast!
-    const bridge = toonBox(5.2, 4.2, 2.4, hullCol, null, true);
-    bridge.position.set(-1.2, 2.1, -3.6); scene.add(bridge);
-    const upperBridge = toonBox(3.4, 1.4, 2.0, hullCol, null, true);
-    upperBridge.position.set(-1.2, 4.8, -3.7); scene.add(upperBridge);
-    const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 2.6, 8), toonMat('#334155'));
-    mastPole.position.set(-1.2, 6.2, -3.7); scene.add(mastPole);
-    const hatchDoor = toonBox(0.95, 1.9, 0.14, '#475569', null, true);
-    hatchDoor.position.set(-2.4, 0.98, -2.36); scene.add(hatchDoor);
-    for (const px of [-0.6, 0.3]) {
-      const phRim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.12, 12), toonMat('#FACC15'));
-      phRim.rotation.x = Math.PI / 2; phRim.position.set(px, 2.55, -2.38); addOutline(phRim, 30); scene.add(phRim);
-      const phGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12), glassMat('#BAE6FD', 0.65));
-      phGlass.rotation.x = Math.PI / 2; phGlass.position.set(px, 2.55, -2.36); scene.add(phGlass);
-    }
-    const winBar = toonBox(3.8, 0.65, 0.12, '#1E293B', null, true);
-    winBar.position.set(-1.2, 3.45, -2.36); scene.add(winBar);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.11, 8, 14), toonMat('#EA580C'));
-    ring.position.set(0.6, 1.5, -2.35); addOutline(ring, 30); scene.add(ring);
-
-    // Steel Deck Cannon Turret on right-rear (-Z)
-    const tur = toonBox(1.8, 1.15, 1.8, hullCol, null, true);
-    tur.position.set(1.65, 0.58, -1.6); scene.add(tur);
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 2.4, 10), toonMat('#1E293B'));
-    bar.rotation.x = Math.PI / 2 - 0.18; bar.position.set(1.65, 0.92, -0.35); addOutline(bar, 28); scene.add(bar);
-
-    // Progressive Jungle Foliage draped across bridge, rail & gun barrels (camo_level 1..3)!
-    if (camo >= 1) {
-      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(0.55, 1), toonMat('#3CA368'));
-      b.position.set(0.8, 0.72, 2.6); addOutline(b, 34); scene.add(b);
-    }
-    if (camo >= 2) {
-      for (const [fx, fy, fz, r] of [[1.65, 1.45, -1.2, 1.35], [1.2, 1.0, -0.4, 0.95], [-2.2, 1.1, -1.5, 1.15]]) {
-        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), toonMat('#2E8B57'));
-        bush.position.set(fx, fy, fz); addOutline(bush, 35); scene.add(bush);
-      }
-    }
-    if (camo >= 3) {
-      for (const [fx, fy, fz, sc] of [[-2.4, 0, -2.4, 0.85], [2.4, 0.4, -2.5, 0.9], [0.2, 0, -3.0, 0.8]]) {
-        const pt = buildPalmTree({ color: '#4CAF50' });
-        pt.scale.setScalar(sc); pt.position.set(fx, fy, fz); scene.add(pt);
-      }
-      for (const [mx, my, mz, r] of [[-1.6, 0.7, 0.8, 0.75], [1.8, 0.75, 0.9, 0.82], [-2.6, 2.4, -2.2, 1.35]]) {
-        const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), toonMat('#3CA368'));
-        m.position.set(mx, my, mz); addOutline(m, 35); scene.add(m);
-      }
-    }
-
-    // Paint cans + brushes & Wooden crate on deck
-    const crate = buildTapedBox(0.95, 0.85, 0.95, '#8C6239');
-    crate.position.set(-2.3, 0, -0.6); scene.add(crate);
-    const pCan = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.45, 12), toonMat('#94A3B8'));
-    pCan.position.set(2.2, 0.22, 1.2); addOutline(pCan, 30); scene.add(pCan);
-
-    // FOREGROUND OCCLUDER: Navy safety rail stanchions + coiled rope + bollard in front!
-    const topRail = toonBox(9.0, 0.09, 0.09, '#CBD5E1', null, true);
-    topRail.position.set(0, 0.78, 3.6); scene.add(topRail);
-    for (const sx of [-1.4, 0.0, 1.4]) {
-      const post = toonBox(0.11, 0.85, 0.11, '#475569', null, true);
-      post.position.set(sx, 0.42, 3.6); scene.add(post);
-    }
-    const fgRope = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.10, 8, 14), toonMat('#C2A882'));
-    fgRope.rotation.x = Math.PI / 2; fgRope.position.set(-1.1, 0.10, 3.3); addOutline(fgRope, 32); scene.add(fgRope);
-  } else if (env === 'tropical_shore') {
-    const sandTex = makePainterlyTex('sand', '#E5C78E', '#C4A060', 'noise', 8);
-    const sand = new THREE.Mesh(new THREE.PlaneGeometry(40, 36), matteMat('#E5C78E', sandTex, 0.94));
-    sand.rotation.x = -Math.PI / 2; sand.receiveShadow = true; scene.add(sand);
-    const surf = new THREE.Mesh(new THREE.PlaneGeometry(50, 30), matteMat('#2563EB', null, 0.90));
-    surf.rotation.x = -Math.PI / 2; surf.position.set(0, -0.05, -20); scene.add(surf);
-
-    for (const [px, pz, sc] of [[-2.6, -2.5, 0.9], [2.4, -2.8, 1.0], [-0.4, -4.2, 0.85], [3.5, -1.5, 0.8], [-3.8, -1.2, 0.95]]) {
-      const pt = buildPalmTree({ color: '#2E8B57' });
-      pt.scale.setScalar(sc); pt.position.set(px, 0, pz); scene.add(pt);
-    }
-    // Offshore anchored warship silhouette in background bay
-    const bgShip = buildWarship3D({ color: '#64748B', still: true });
-    bgShip.scale.setScalar(0.55); bgShip.rotation.y = 0.25; bgShip.position.set(-3.2, -0.2, -16); scene.add(bgShip);
-
-    // FOREGROUND OCCLUDER: Freshly cut tree stump & chopped palm logs in bottom corners!
-    const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.40, 0.65, 10), toonMat('#785337'));
-    stump.position.set(-1.15, 0.32, 3.5); addOutline(stump, 30); scene.add(stump);
-    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.22, 1.5, 10), toonMat('#785337'));
-    log.rotation.z = Math.PI / 2; log.rotation.y = 0.35; log.position.set(1.2, 0.20, 3.6); addOutline(log, 30); scene.add(log);
-  } else if (env === 'sky_aerial') {
-    // High-Altitude Aerial Archipelago Sea + Multiple Green Islands (Pilot POV!)
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), matteMat('#1D4ED8', makePainterlyTex('asea', '#1D4ED8', '#153E75', 'noise', 14), 0.90));
-    sea.rotation.x = -Math.PI / 2; sea.position.y = -8; scene.add(sea);
-    for (const [ix, iz, sc, col] of [
-      [-6.5, -6, 1.25, '#2E8B57'],
-      [5.5, -4, 1.15, '#3CA368'],
-      [0.2, -2, 1.10, '#2E8B57'],
-      [-4.2, 5, 1.20, '#3CA368'],
-      [6.2, 4, 1.30, '#2E8B57'],
-      [-8.5, -16, 1.65, '#2E8B57'],
-      [7.8, -15, 1.55, '#3CA368'],
-    ]) {
-      const isl = buildIslandDome({ radius: 2.2 });
-      isl.scale.setScalar(sc); isl.position.set(ix, -8, iz); scene.add(isl);
-    }
-    // FOREGROUND OCCLUDERS: High altitude cloud puffs framing lower-left / right corners cleanly!
-    const cMat = toonMat('#F8FAFC');
-    for (const [cx, cy, cz, r] of [[-4.2, -3.2, 4.4, 0.85], [4.4, -3.4, 4.5, 0.9]]) {
-      const cld = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), cMat);
-      cld.scale.set(1.5, 0.65, 0.85); cld.position.set(cx, cy, cz); scene.add(cld);
-    }
-  } else {
-    const mudTex = makePainterlyTex('mud', '#6B4E37', '#4A3321', 'noise', 8);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(50, 50), matteMat('#6B4E37', mudTex, 0.95));
-    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-    for (let i = -3; i <= 3; i++) {
-      const t = buildStylizedTree('#4A7C44', env === 'battlefield_trench');
-      t.position.set(i * 4.5, 0, -10 - Math.abs(i) * 2); scene.add(t);
-    }
-    const fgBags = await buildProp({ kind: 'sandbag_wall', pos: [0, 0, 4.4], width: 6 });
-    scene.add(fgBags);
-  }
-}
 
 // ---------- Deterministic 3D Particles ----------
 function createParticleEmitter(spec) {
@@ -1477,530 +149,117 @@ function updateParticleEmitter(emitter, absT, shotStart) {
   }
 }
 
-// ---------- 2D Cel-Shaded Character Rig (Attached Endpoint Hands, NO detached dots/squares!) ----------
-function resolveCharacterState(baseSpec, localT) {
-  const st = { ...baseSpec };
-  if (Array.isArray(baseSpec.actions)) {
-    for (const act of baseSpec.actions) {
-      if (localT >= (act.at ?? 0)) Object.assign(st, act);
-    }
-  }
-  return st;
-}
-
-const EXPR_ALIASES = {
-  smug: 'smug_side_eye',
-  shocked: 'shocked_wide',
-  panicked: 'shocked_wide',
-  angry: 'angry_yell',
-  furious: 'fuming_rage',
-  focus: 'anime_locked_in_glint',
-  sniper: 'anime_locked_in_glint',
-  sweating: 'sweating_nervous',
-  nervous: 'sweating_nervous',
-  happy: 'happy_laugh',
-  laughing: 'happy_laugh',
-};
-
-function solve2Joint(ax, ay, tx, ty, L1, L2, bendDir = 1) {
-  const dx = tx - ax, dy = ty - ay;
-  const dist = Math.min(L1 + L2 - 1, Math.max(4, Math.hypot(dx, dy)));
-  const ang = Math.atan2(dy, dx);
-  const cosA = clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1);
-  const offset = Math.acos(cosA) * bendDir;
-  return {
-    jx: ax + Math.cos(ang + offset) * L1,
-    jy: ay + Math.sin(ang + offset) * L1,
-    ex: ax + (dx / (Math.hypot(dx, dy) + 1e-5)) * dist,
-    ey: ay + (dy / (Math.hypot(dx, dy) + 1e-5)) * dist,
-  };
-}
-
-function drawCurvedLimb(ctx, ax, ay, jx, jy, ex, ey, baseW = 14, withHand = false) {
-  ctx.strokeStyle = '#141414';
-  ctx.lineCap = 'round';
-  ctx.lineWidth = baseW;
-  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(jx, jy, (jx + ex) * 0.5, (jy + ey) * 0.5); ctx.stroke();
-  ctx.lineWidth = Math.max(8, baseW - 3.5);
-  ctx.beginPath(); ctx.moveTo((jx + ex) * 0.5, (jy + ey) * 0.5); ctx.quadraticCurveTo(jx, jy, ex, ey); ctx.stroke();
-  if (withHand) {
-    // Small charcoal fist fused seamlessly to limb end (zero floating white dots!)
-    ctx.fillStyle = '#141414';
-    ctx.beginPath(); ctx.arc(ex, ey, 8.5, 0, Math.PI * 2); ctx.fill();
-  }
-}
-
-function drawStickCharacter(ctx, baseSpec, localT, mood) {
-  const spec = resolveCharacterState(baseSpec, localT);
-  const cw = ctx.canvas.width, ch = ctx.canvas.height;
-  ctx.clearRect(0, 0, cw, ch);
-
-  const groundY = ch * 0.92;
-  const cx = cw * 0.5;
-  const pose = spec.pose || 'idle';
-  const rawExpr = spec.expression || 'neutral';
-  const expr = EXPR_ALIASES[rawExpr] || rawExpr;
-  const outfit = spec.outfit || 'hoodie';
-  const hat = spec.hat || 'none';
-  const facing = spec.facing === 'left' ? -1 : 1;
-  const held = spec.held || 'none';
-  const look = spec.look || 'auto';
-
-  const sway = Math.sin(localT * 2.5) * 6;
-  const breath = Math.sin(localT * 4.0) * 4;
-  const walk = (pose === 'walking' || pose === 'running') ? Math.sin(localT * (pose === 'running' ? 14 : 8)) : 0;
-  const panicShake = (expr === 'shocked_wide' || expr === 'fuming_rage' || pose === 'ducking') ? Math.sin(localT * 34) * 5 : 0;
-
-  let crouchOffset = 0;
-  if (pose === 'crouching') crouchOffset = 54 + Math.sin(localT * 3.0) * 5;
-  else if (pose === 'ducking') crouchOffset = 88;
-  else if (pose === 'peeking') crouchOffset = 28 - Math.max(0, Math.sin(localT * 2.4)) * 32;
-
-  const chopPhase = (localT % 0.56) / 0.56;
-  const chopAngle = pose === 'chopping'
-    ? (chopPhase < 0.25 ? lerp(-0.3, -1.9, ease(chopPhase / 0.25, 'easeIn'))
-      : chopPhase < 0.55 ? lerp(-1.9, 0.55, Math.pow((chopPhase - 0.25) / 0.30, 0.55))
-      : lerp(0.55, -0.3, (chopPhase - 0.55) / 0.45))
-    : 0;
-  const showSmear = (pose === 'chopping' && chopPhase >= 0.26 && chopPhase <= 0.52)
-    || (pose === 'pointing' && (localT % 1.4) < 0.16);
-  const squashY = (pose === 'chopping' && chopPhase >= 0.48 && chopPhase <= 0.68) ? 0.93 : 1.0;
-  const stretchX = 1.0 / squashY;
-
-  const leanX = pose === 'chopping' ? 20 + Math.sin(chopPhase * Math.PI) * 18
-    : pose === 'running' ? 18
-    : pose === 'pointing' || pose === 'talking' ? 10 + sway * 0.6
-    : sway * 0.7 + panicShake;
-  const headTilt = pose === 'talking' ? Math.sin(localT * 7.2) * 0.08
-    : pose === 'shrug_confused' || expr === 'shrug_confused' ? 0.14 * Math.sin(localT * 3.2)
-    : (expr === 'shocked_wide' || pose === 'ducking') ? -0.12 + Math.sin(localT * 24) * 0.04
-    : Math.sin(localT * 2.0) * 0.05;
-
-  const hipY = Math.min(groundY - 90, groundY - 172 - Math.abs(walk) * 8 + crouchOffset * 0.72);
-  const shoulderY = hipY - 120 + crouchOffset * 0.10;
-  const headY = shoulderY - 94 + breath * 0.7;
-
-  // Ground contact shadow directly beneath feet
-  ctx.save();
-  ctx.translate(cx, groundY);
-  ctx.scale(facing * stretchX, squashY);
-  ctx.translate(0, -groundY);
-  ctx.fillStyle = 'rgba(0,0,0,0.34)';
-  ctx.beginPath();
-  ctx.ellipse(leanX * 0.4, groundY + 4, 72 + crouchOffset * 0.15, 15, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (pose === 'sitting') {
-    drawCurvedLimb(ctx, -18, hipY, 44, hipY + 18, 52, hipY + 135, 14);
-    drawCurvedLimb(ctx, 18, hipY, 68, hipY + 18, 76, hipY + 135, 14);
-  } else {
-    const lLeg = solve2Joint(-18 + leanX * 0.2, hipY, -34 + walk * 56, groundY - Math.max(0, -walk) * 18, 94, 94, 1);
-    const rLeg = solve2Joint(18 + leanX * 0.2, hipY, 34 - walk * 56, groundY - Math.max(0, walk) * 18, 94, 94, -1);
-    drawCurvedLimb(ctx, -18 + leanX * 0.2, hipY, lLeg.jx, lLeg.jy, lLeg.ex, lLeg.ey, 14);
-    drawCurvedLimb(ctx, 18 + leanX * 0.2, hipY, rLeg.jx, rLeg.jy, rLeg.ex, rLeg.ey, 14);
-  }
-
-  ctx.save();
-  ctx.translate(leanX * 0.55, 0);
-  ctx.rotate(leanX * 0.005);
-
-  // Subtle self-lit minimum luminance lift so characters read crisply even in dim/night scenes
-  const palettes = {
-    police: { fill: '#2B4EA8', shade: '#1E3A8A', trim: '#FACC15' },
-    scientist: { fill: '#F8FAFC', shade: '#D6E0EB', trim: '#38BDF8' },
-    suit: { fill: '#35455C', shade: '#232E3E', trim: '#EF4444' },
-    hoodie: { fill: spec.color || '#E54D45', shade: '#141414', trim: '#FFFDF7' },
-    soldier_khaki: { fill: '#C7AE58', shade: '#9A833B', trim: '#4A361D' },
-    soldier_grey: { fill: '#7B8494', shade: '#5A6373', trim: '#475569' },
-    general_officer: { fill: '#607080', shade: '#475569', trim: '#DC2626' },
-    navy_captain: { fill: '#1E3A6E', shade: '#13264B', trim: '#FACC15' },
-    navy_sailor: { fill: '#27467A', shade: '#192F57', trim: '#F8FAFC' },
-  };
-  const pal = palettes[outfit] || { fill: spec.color || '#4B8DF8', shade: '#1E3A8A', trim: '#FFFDF7' };
-
-  ctx.fillStyle = pal.fill; ctx.strokeStyle = '#141414'; ctx.lineWidth = 10;
-  ctx.beginPath(); ctx.roundRect(-48, shoulderY, 96, 132, 24); ctx.fill();
-  ctx.save(); ctx.clip();
-  ctx.fillStyle = 'rgba(0,0,0,0.13)';
-  ctx.fillRect(-48, shoulderY, 26, 132);
-  // Subtle warm top-right key lift inside torso silhouette
-  ctx.fillStyle = 'rgba(255,250,235,0.14)';
-  ctx.fillRect(10, shoulderY, 38, 132);
-  ctx.restore();
-  ctx.beginPath(); ctx.roundRect(-48, shoulderY, 96, 132, 24); ctx.stroke();
-
-  if (outfit === 'police') {
-    ctx.fillStyle = '#0F172A';
-    ctx.beginPath(); ctx.moveTo(-18, shoulderY + 2); ctx.lineTo(0, shoulderY + 28); ctx.lineTo(18, shoulderY + 2); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(-6, shoulderY + 18); ctx.lineTo(6, shoulderY + 18); ctx.lineTo(4, shoulderY + 72); ctx.lineTo(-4, shoulderY + 72); ctx.fill();
-    ctx.fillStyle = '#EAB308'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(24, shoulderY + 34, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = '#0F172A'; ctx.lineWidth = 4;
-    ctx.strokeRect(-36, shoulderY + 46, 22, 20); ctx.strokeRect(14, shoulderY + 46, 22, 20);
-    ctx.fillStyle = '#111827'; ctx.fillRect(-46, hipY - 46, 92, 16);
-    ctx.fillStyle = '#CBD5E1'; ctx.fillRect(-10, hipY - 47, 20, 18);
-  } else if (outfit === 'scientist') {
-    ctx.fillStyle = '#38BDF8';
-    ctx.beginPath(); ctx.moveTo(-22, shoulderY + 2); ctx.lineTo(0, shoulderY + 46); ctx.lineTo(22, shoulderY + 2); ctx.fill();
-    ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(0, shoulderY + 46); ctx.lineTo(0, hipY - 8); ctx.stroke();
-    for (const by of [shoulderY + 60, shoulderY + 86, shoulderY + 112]) {
-      ctx.fillStyle = '#475569'; ctx.beginPath(); ctx.arc(-10, by, 4.5, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.strokeRect(14, shoulderY + 44, 22, 24);
-    ctx.fillStyle = '#EF4444'; ctx.fillRect(19, shoulderY + 36, 4, 12);
-  } else if (outfit === 'navy_captain') {
-    // 1) Gold epaulets, 2) Dress shirt V & black tie, 3) Twin brass button rows, 4) Gold sleeve stripes/belt
-    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.roundRect(-48, shoulderY - 2, 26, 13, 5); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(22, shoulderY - 2, 26, 13, 5); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#F8FAFC';
-    ctx.beginPath(); ctx.moveTo(-18, shoulderY + 2); ctx.lineTo(0, shoulderY + 38); ctx.lineTo(18, shoulderY + 2); ctx.fill();
-    ctx.fillStyle = '#0F172A';
-    ctx.beginPath(); ctx.moveTo(-5, shoulderY + 12); ctx.lineTo(5, shoulderY + 12); ctx.lineTo(3, shoulderY + 48); ctx.lineTo(-3, shoulderY + 48); ctx.fill();
-    ctx.fillStyle = '#EAB308';
-    for (const by of [shoulderY + 52, shoulderY + 76, shoulderY + 100]) {
-      ctx.beginPath(); ctx.arc(-14, by, 5, 0, Math.PI * 2); ctx.arc(14, by, 5, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.fillStyle = '#0F172A'; ctx.fillRect(-46, hipY - 30, 92, 13);
-    ctx.fillStyle = '#FACC15'; ctx.fillRect(-10, hipY - 31, 20, 15);
-  } else if (outfit === 'navy_sailor') {
-    // 1) Square middy V-bib, 2) Twin white collar stripes, 3) Tied black neckerchief, 4) Canvas utility belt
-    ctx.fillStyle = '#1D3564'; ctx.strokeStyle = '#F8FAFC'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(-36, shoulderY + 2); ctx.lineTo(0, shoulderY + 38); ctx.lineTo(36, shoulderY + 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#F8FAFC';
-    ctx.beginPath(); ctx.moveTo(-14, shoulderY + 6); ctx.lineTo(0, shoulderY + 34); ctx.lineTo(14, shoulderY + 6); ctx.fill();
-    ctx.fillStyle = '#0F172A';
-    ctx.beginPath(); ctx.arc(0, shoulderY + 34, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(-7, shoulderY + 34); ctx.lineTo(-14, shoulderY + 62); ctx.lineTo(0, shoulderY + 46); ctx.lineTo(14, shoulderY + 62); ctx.lineTo(7, shoulderY + 34); ctx.fill();
-    ctx.fillStyle = '#CBD5E1'; ctx.fillRect(-46, hipY - 32, 92, 14);
-  } else {
-    ctx.fillStyle = pal.shade; ctx.globalAlpha = 0.25;
-    ctx.beginPath(); ctx.roundRect(-36, shoulderY + 4, 72, 22, 10); ctx.fill();
-    ctx.globalAlpha = 1; ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(-12, shoulderY + 14); ctx.lineTo(-14, shoulderY + 50);
-    ctx.moveTo(12, shoulderY + 14); ctx.lineTo(14, shoulderY + 50); ctx.stroke();
-    ctx.strokeRect(-32, hipY - 62, 64, 34);
-    ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(-44, hipY - 22, 88, 12);
-  }
-
-  let fHandX = 68 + Math.sin(localT * 3.4) * 14 + walk * 28, fHandY = shoulderY + 78 + Math.cos(localT * 3.4) * 12;
-  let bHandX = -68 - Math.sin(localT * 2.8) * 12 - walk * 28, bHandY = shoulderY + 80 + Math.sin(localT * 2.8) * 10;
-
-  if (pose === 'chopping') {
-    const reach = 104;
-    fHandX = 28 + Math.cos(chopAngle) * reach; fHandY = shoulderY + 26 + Math.sin(chopAngle) * reach;
-    bHandX = fHandX - 18; bHandY = fHandY - 10;
-  } else if (pose === 'pointing') {
-    fHandX = 110 + Math.sin(localT * 5.0) * 10; fHandY = shoulderY - 28 + Math.cos(localT * 5.0) * 8;
-    bHandX = -62; bHandY = shoulderY + 74;
-  } else if (pose === 'talking') {
-    fHandX = 82 + Math.sin(localT * 7.2) * 20; fHandY = shoulderY + 18 + Math.cos(localT * 7.2) * 16;
-    bHandX = -72 - Math.cos(localT * 5.4) * 16; bHandY = shoulderY + 38 + Math.sin(localT * 5.4) * 14;
-  } else if (pose === 'observing') {
-    fHandX = 76 + Math.sin(localT * 2.2) * 8; fHandY = shoulderY + 28 + Math.sin(localT * 3.6) * 5;
-    bHandX = -58; bHandY = shoulderY + 78;
-  } else if (pose === 'shouting' || pose === 'celebrating') {
-    fHandX = 90 + Math.sin(localT * 12) * 14; fHandY = shoulderY - 70 + Math.cos(localT * 12) * 12;
-    bHandX = -88 - Math.sin(localT * 12) * 14; bHandY = shoulderY - 70 + Math.cos(localT * 12) * 12;
-  } else if (pose === 'shrug_confused' || expr === 'shrug_confused') {
-    fHandX = 90; fHandY = shoulderY - 10 + Math.sin(localT * 4) * 5;
-    bHandX = -90; bHandY = shoulderY - 10 + Math.sin(localT * 4) * 5;
-  } else if (pose === 'ducking') {
-    fHandX = 52; fHandY = headY - 22; bHandX = -52; bHandY = headY - 22;
-  }
-
-  const bArm = solve2Joint(-42, shoulderY + 20, bHandX, bHandY, 68, 68, 1);
-  drawCurvedLimb(ctx, -42, shoulderY + 20, bArm.jx, bArm.jy, bArm.ex, bArm.ey, 13, true);
-
-  // Head (warm self-lit ivory luminance floor; soft shadow without washing out face states)
-  ctx.save();
-  ctx.translate(0, headY); ctx.rotate(headTilt); ctx.translate(0, -headY);
-  ctx.fillStyle = '#FAF6EB'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 11;
-  ctx.beginPath(); ctx.ellipse(0, headY, 84, 78, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.save(); ctx.clip();
-  ctx.fillStyle = 'rgba(255,250,235,0.14)'; ctx.fillRect(-100, headY - 100, 200, 200);
-  ctx.fillStyle = 'rgba(0,0,0,0.10)';
-  ctx.beginPath(); ctx.ellipse(-28, headY - 10, 82, 82, 0, 0, Math.PI * 2); ctx.rect(-120, -120, 320, 1000);
-  ctx.strokeStyle = mood?.rimCol || 'rgba(255,250,235,0.50)'; ctx.lineWidth = 10;
-  ctx.beginPath(); ctx.arc(0, headY, 76, -0.9, 0.9); ctx.stroke();
-  ctx.restore();
-  ctx.beginPath(); ctx.ellipse(0, headY, 84, 78, 0, 0, Math.PI * 2); ctx.stroke();
-
-  let gazeX = look === 'up' ? 4 : look === 'right' ? 7 : look === 'left' ? -7 : Math.sin(localT * 1.9) * 6;
-  let gazeY = look === 'up' ? -7 : Math.cos(localT * 1.3) * 2;
-  const eyeY = headY - 6;
-  const mouthTalk = (pose === 'talking' || pose === 'shouting') ? Math.abs(Math.sin(localT * 13)) : 0;
-  const blink = (localT % 3.2) > 3.06;
-  ctx.strokeStyle = '#141414'; ctx.fillStyle = '#141414';
-
-  if (expr === 'smug_closed_eyes') {
-    ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.arc(-20, eyeY + 4, 15, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
-    ctx.beginPath(); ctx.arc(24, eyeY + 4, 15, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
-    ctx.beginPath(); ctx.arc(4, headY + 28, 20, 0.15, Math.PI * 0.8); ctx.stroke();
-  } else if (expr === 'smug_side_eye') {
-    const bb = Math.sin(localT * 5) * 3;
-    ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(-36, eyeY - 16 - bb); ctx.lineTo(-6, eyeY - 10); ctx.moveTo(10, eyeY - 12); ctx.lineTo(40, eyeY - 20 - bb); ctx.stroke();
-    ctx.beginPath(); ctx.arc(-14, eyeY + 2, 8, 0, Math.PI * 2); ctx.arc(30, eyeY + 2, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(6, headY + 28, 19, 0.15, Math.PI * 0.78); ctx.stroke();
-  } else if (expr === 'gritting_teeth') {
-    ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.moveTo(-38, eyeY - 22); ctx.lineTo(-8, eyeY - 12); ctx.moveTo(42, eyeY - 22); ctx.lineTo(12, eyeY - 12); ctx.stroke();
-    ctx.beginPath(); ctx.arc(-20, eyeY + 2, 8, 0, Math.PI * 2); ctx.arc(24, eyeY + 2, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#F2EFE6'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.roundRect(-24, headY + 26, 48, 20, 8); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-24, headY + 36); ctx.lineTo(24, headY + 36); ctx.stroke();
-  } else if (expr === 'sweating_nervous') {
-    ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(-36, eyeY - 12); ctx.lineTo(-8, eyeY - 22); ctx.moveTo(12, eyeY - 22); ctx.lineTo(40, eyeY - 12); ctx.stroke();
-    ctx.beginPath(); ctx.arc(-20 + gazeX * 0.5, eyeY + 2, 7.5, 0, Math.PI * 2); ctx.arc(24 + gazeX * 0.5, eyeY + 2, 7.5, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(-18, headY + 32); ctx.quadraticCurveTo(0, headY + 24, 18, headY + 34); ctx.stroke();
-    ctx.fillStyle = '#7DD3FC'; ctx.lineWidth = 4;
-    const sy = headY - 30 + ((localT * 34) % 36);
-    ctx.beginPath(); ctx.arc(-56, sy, 9.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  } else if (expr === 'shocked_wide') {
-    for (const ex of [-22, 26]) {
-      ctx.fillStyle = '#FFFFFF'; ctx.lineWidth = 6;
-      ctx.beginPath(); ctx.arc(ex, eyeY, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#141414'; ctx.beginPath(); ctx.arc(ex + gazeX * 0.4, eyeY + gazeY * 0.4, 5.5, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.fillStyle = '#F2EFE6'; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.roundRect(-22, headY + 25, 48, 24 + mouthTalk * 8, 10); ctx.fill(); ctx.stroke();
-  } else if (expr === 'angry_yell' || expr === 'fuming_rage') {
-    ctx.lineWidth = 8.5;
-    ctx.beginPath(); ctx.moveTo(-40, eyeY - 26); ctx.lineTo(-8, eyeY - 10); ctx.moveTo(44, eyeY - 26); ctx.lineTo(12, eyeY - 10); ctx.stroke();
-    ctx.beginPath(); ctx.arc(-20, eyeY + 2, 8, 0, Math.PI * 2); ctx.arc(24, eyeY + 2, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#141414';
-    ctx.beginPath(); ctx.ellipse(2, headY + 34, 20, 12 + mouthTalk * 8, 0, 0, Math.PI * 2); ctx.fill();
-    if (expr === 'fuming_rage') {
-      const puff = (Math.sin(localT * 11) + 1) * 0.5;
-      ctx.fillStyle = 'rgba(242,239,230,0.88)'; ctx.lineWidth = 5;
-      for (const side of [-1, 1]) {
-        ctx.beginPath(); ctx.arc(side * (96 + puff * 14), headY - 22 - puff * 12, 16 + puff * 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      }
-    }
-  } else if (expr === 'squint_suspicious') {
-    ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.moveTo(-38, eyeY - 14); ctx.lineTo(-4, eyeY - 10); ctx.moveTo(8, eyeY - 16); ctx.lineTo(42, eyeY - 22); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(-20, eyeY + 2, 13, 4.5, 0, 0, Math.PI * 2); ctx.ellipse(24, eyeY + 2, 13, 4.5, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(-14, headY + 32); ctx.lineTo(16, headY + 28); ctx.stroke();
-  } else if (expr === 'happy_laugh') {
-    ctx.lineWidth = 8;
-    ctx.beginPath(); ctx.arc(-20, eyeY + 2, 14, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
-    ctx.beginPath(); ctx.arc(24, eyeY + 2, 14, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
-    ctx.fillStyle = '#141414'; ctx.beginPath(); ctx.arc(2, headY + 24, 24, 0, Math.PI); ctx.fill();
-  } else if (expr === 'shrug_confused') {
-    // Raised confused eyebrows (arched outer-down, inner-up — NOT angry V!)
-    ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(-38, eyeY - 12); ctx.lineTo(-10, eyeY - 22); ctx.moveTo(12, eyeY - 26); ctx.lineTo(40, eyeY - 16); ctx.stroke();
-    ctx.beginPath(); ctx.arc(-20, eyeY, 8, 0, Math.PI * 2); ctx.arc(24, eyeY, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(2, headY + 34, 13, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
-  } else if (expr === 'anime_locked_in_glint') {
-    ctx.lineWidth = 9;
-    ctx.beginPath(); ctx.moveTo(-42, eyeY - 16); ctx.lineTo(-4, eyeY - 8); ctx.moveTo(46, eyeY - 16); ctx.lineTo(8, eyeY - 8); ctx.stroke();
-    ctx.fillStyle = '#38BDF8'; ctx.beginPath(); ctx.ellipse(-20, eyeY + 4, 15, 7, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(-20, eyeY + 4, 5.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#141414'; ctx.beginPath(); ctx.ellipse(24, eyeY + 4, 12, 6, 0, 0, Math.PI * 2); ctx.fill();
-  } else {
-    const bb = Math.sin(localT * 3.8) * 2.5;
-    ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(-34, eyeY - 18 - bb); ctx.lineTo(-6, eyeY - 16 - bb); ctx.moveTo(10, eyeY - 16 - bb); ctx.lineTo(38, eyeY - 18 - bb); ctx.stroke();
-    if (blink) {
-      ctx.beginPath(); ctx.moveTo(-30, eyeY); ctx.lineTo(-10, eyeY); ctx.moveTo(14, eyeY); ctx.lineTo(34, eyeY); ctx.stroke();
-    } else {
-      ctx.beginPath(); ctx.arc(-20 + gazeX, eyeY + gazeY, 8, 0, Math.PI * 2); ctx.arc(24 + gazeX, eyeY + gazeY, 8, 0, Math.PI * 2); ctx.fill();
-    }
-    if (mouthTalk > 0.22) {
-      ctx.fillStyle = '#141414'; ctx.beginPath(); ctx.ellipse(2, headY + 32, 15, 5 + mouthTalk * 10, 0, 0, Math.PI * 2); ctx.fill();
-    } else {
-      ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(-12, headY + 32); ctx.lineTo(14, headY + 30); ctx.stroke();
-    }
-  }
-
-  if (spec.glasses) {
-    ctx.strokeStyle = '#141414'; ctx.lineWidth = 6;
-    ctx.strokeRect(-42, eyeY - 16, 36, 28); ctx.strokeRect(8, eyeY - 16, 36, 28);
-    ctx.beginPath(); ctx.moveTo(-6, eyeY - 4); ctx.lineTo(8, eyeY - 4); ctx.stroke();
-  }
-
-  if (hat === 'police_cap') {
-    ctx.fillStyle = '#2B4EA8'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(-82, headY - 44); ctx.lineTo(82, headY - 44);
-    ctx.lineTo(94, headY - 88); ctx.lineTo(0, headY - 104); ctx.lineTo(-94, headY - 88); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#0F172A'; ctx.fillRect(-10, headY - 46, 98, 16); ctx.strokeRect(-10, headY - 46, 98, 16);
-    ctx.fillStyle = '#EAB308'; ctx.beginPath(); ctx.arc(0, headY - 72, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  } else if (hat === 'brodie_helmet') {
-    ctx.fillStyle = '#6B7038';
-    ctx.beginPath(); ctx.arc(0, headY - 34, 82, Math.PI, 0); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(0, headY - 34, 112, 20, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  } else if (hat === 'stahlhelm') {
-    ctx.fillStyle = '#64748B';
-    ctx.beginPath(); ctx.moveTo(-90, headY - 24); ctx.quadraticCurveTo(-86, headY - 114, 0, headY - 114);
-    ctx.quadraticCurveTo(86, headY - 114, 90, headY - 24); ctx.lineTo(104, headY - 10); ctx.lineTo(-104, headY - 10); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (hat === 'naval_cap') {
-    ctx.fillStyle = '#F8FAFC'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(-80, headY - 46); ctx.lineTo(80, headY - 46);
-    ctx.lineTo(96, headY - 90); ctx.lineTo(0, headY - 106); ctx.lineTo(-96, headY - 90); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#1E3A8A'; ctx.fillRect(-76, headY - 56, 152, 16);
-    ctx.fillStyle = '#0F172A'; ctx.fillRect(-8, headY - 44, 98, 15); ctx.strokeRect(-8, headY - 44, 98, 15);
-    ctx.fillStyle = '#FACC15'; ctx.beginPath(); ctx.arc(0, headY - 76, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  } else if (hat === 'sailor_cap') {
-    ctx.fillStyle = '#F8FAFC'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.ellipse(0, headY - 56, 78, 30, 0, Math.PI, 0); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#E2E8F0';
-    ctx.beginPath(); ctx.roundRect(-84, headY - 62, 168, 22, 10); ctx.fill(); ctx.stroke();
-  }
-  ctx.restore();
-
-  if (showSmear) {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255,253,247,0.72)';
-    ctx.lineWidth = 18; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.arc(28, shoulderY + 22, 128, -1.6, 0.2); ctx.stroke();
-    ctx.restore();
-  }
-
-  // Front Curved Arm + Props Attached DIRECTLY to (fArm.ex, fArm.ey) so NOTHING EVER FLOATS DETACHED!
-  const fArm = solve2Joint(40, shoulderY + 22, fHandX, fHandY, 68, 68, 1);
-  drawCurvedLimb(ctx, 40, shoulderY + 22, fArm.jx, fArm.jy, fArm.ex, fArm.ey, 13, true);
-  const hx = fArm.ex, hy = fArm.ey;
-
-  if (held === 'flashlight') {
-    ctx.save(); ctx.translate(hx, hy);
-    ctx.fillStyle = '#1E293B'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.roundRect(-12, -10, 48, 20, 6); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#FEF08A'; ctx.fillRect(32, -12, 8, 24); ctx.strokeRect(32, -12, 8, 24);
-    ctx.restore();
-  } else if (held === 'magnifying_glass') {
-    ctx.save(); ctx.translate(hx, hy);
-    ctx.strokeStyle = '#78350F'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(-6, 14); ctx.lineTo(24, -14); ctx.stroke();
-    ctx.fillStyle = 'rgba(186,230,253,0.55)'; ctx.strokeStyle = '#334155'; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(40, -30, 26, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.restore();
-  } else if (held === 'handcuffs') {
-    ctx.strokeStyle = '#64748B'; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.arc(hx - 2, hy + 16, 15, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(hx + 24, hy + 22, 15, 0, Math.PI * 2); ctx.stroke();
-  } else if (held === 'mug') {
-    ctx.save(); ctx.translate(hx, hy);
-    ctx.fillStyle = '#D97706'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.roundRect(-8, -16, 28, 30, 5); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.arc(20, -2, 8, -Math.PI * 0.5, Math.PI * 0.5); ctx.stroke();
-    ctx.restore();
-  } else if (held === 'axe') {
-    ctx.save(); ctx.translate(hx, hy);
-    ctx.rotate(chopAngle * 0.65 - 0.3);
-    ctx.strokeStyle = '#78350F'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(-24, 18); ctx.lineTo(68, -56); ctx.stroke();
-    ctx.fillStyle = '#94A3B8'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(54, -44); ctx.lineTo(88, -74); ctx.lineTo(96, -34); ctx.lineTo(64, -26); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.restore();
-  } else if (held === 'branch') {
-    ctx.save(); ctx.translate(hx, hy);
-    ctx.strokeStyle = '#78350F'; ctx.lineWidth = 9;
-    ctx.beginPath(); ctx.moveTo(-14, 14); ctx.quadraticCurveTo(28, -28, 72, -62); ctx.stroke();
-    ctx.fillStyle = '#2E8B57'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
-    for (const [lx, ly, ang] of [[28, -28, -0.8], [52, -48, 0.3], [68, -62, -0.3], [40, -14, 0.9]]) {
-      ctx.save(); ctx.translate(lx, ly); ctx.rotate(ang);
-      ctx.beginPath(); ctx.ellipse(0, 0, 26, 11, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.restore();
-    }
-    ctx.restore();
-  } else if (held === 'paintbrush') {
-    ctx.save(); ctx.translate(hx, hy);
-    ctx.rotate(Math.sin(localT * 9.0) * 0.35 - 0.25);
-    ctx.strokeStyle = '#8C5E3A'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(-12, 12); ctx.lineTo(34, -34); ctx.stroke();
-    ctx.fillStyle = '#64748B'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.roundRect(28, -52, 26, 28, 5); ctx.fill(); ctx.stroke();
-    ctx.restore();
-  } else if (held === 'binoculars') {
-    ctx.save(); ctx.translate(hx, hy);
-    ctx.fillStyle = '#1E293B'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.roundRect(-8, -14, 38, 16, 4); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(-6, 4, 38, 16, 4); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#38BDF8'; ctx.fillRect(28, -12, 6, 12); ctx.fillRect(28, 6, 6, 12);
-    ctx.restore();
-  }
-
-  ctx.restore();
-  ctx.restore();
-}
-
-function createCharacterNode(spec, mood) {
-  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 768;
-  const ctx = canvas.getContext('2d');
-  drawStickCharacter(ctx, spec, 0, mood);
-  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
-  const h = spec.height || 3.4;
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(h * (512 / 768), h),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.16, side: THREE.DoubleSide })
-  );
-  const pos = spec.pos || [0, 0, 0];
-  mesh.position.set(pos[0], pos[1] + h * 0.46, pos[2]);
-
-  // Attach soft zero-edge radial volumetric glow puffs out of flashlight hand (ZERO rectangular border artifacts!)
-  if (spec.held === 'flashlight') {
-    const flashRig = new THREE.Group();
-    const dir = spec.facing === 'left' ? -1 : 1;
-    for (const [dist, sx, sy, op] of [
-      [0.45, 0.9, 0.7, 0.34],
-      [1.15, 1.6, 1.1, 0.22],
-      [2.05, 2.3, 1.6, 0.13],
-    ]) {
-      const puff = makeSoftGlowSprite('#FFE89E', op);
-      puff.scale.set(sx, sy, 1);
-      puff.position.set(dir * dist, 0.04, 0.10);
-      flashRig.add(puff);
-    }
-    const pLight = new THREE.PointLight('#FFE48A', 4.0, 9, 1.5);
-    pLight.position.set(dir * 1.4, 0.2, 0.4);
-    flashRig.add(pLight);
-    mesh.add(flashRig);
-  }
-  mesh.userData = { spec, canvas, ctx, tex, basePos: [...pos], h, mood, lastStep: -1 };
-  return mesh;
-}
-
-// ---------- Build Shot Scene ----------
+// ---------- Build Shot Scene + Automatic 3-Act Lighting ----------
 async function buildShotScene(shot) {
   const scene = new THREE.Scene();
   const moodKey = shot.mood || 'daylight';
   const mood = MOODS[moodKey] || MOODS.daylight;
+  const actKey = inferAct(shot, TOTAL_DURATION);
+  const act = ACT_PROFILES[actKey];
+  const isSilhouette = shot.silhouette === true || (shot.framing || '').toUpperCase() === 'SILHOUETTE';
+
   scene.fog = new THREE.FogExp2(mood.fogColor, mood.fogDensity);
   scene.add(createSkyDome(moodKey));
 
-  const hemi = new THREE.HemisphereLight(mood.hemiSky, mood.hemiGround, mood.hemiInt);
+  const hemi = new THREE.HemisphereLight(
+    mood.hemiSky,
+    mood.hemiGround,
+    mood.hemiInt * (isSilhouette ? 0.06 : act.hemiMul)
+  );
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(mood.sunColor, mood.sunInt);
-  sun.position.set(...mood.sunPos);
-  sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.near = 1; sun.shadow.camera.far = 80;
-  sun.shadow.camera.left = -20; sun.shadow.camera.right = 20; sun.shadow.camera.top = 20; sun.shadow.camera.bottom = -20;
+
+  const ambLift = new THREE.AmbientLight('#FFFFFF', isSilhouette ? 0.02 : 0.28);
+  scene.add(ambLift);
+
+  const sun = new THREE.DirectionalLight(
+    mood.sunColor,
+    mood.sunInt * (isSilhouette ? 0.04 : act.keyMul)
+  );
+  const sunPos = shot.light_sweep?.from || mood.sunPos;
+  sun.position.set(sunPos[0], sunPos[1], sunPos[2]);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 80;
+  sun.shadow.camera.left = -20;
+  sun.shadow.camera.right = 20;
+  sun.shadow.camera.top = 20;
+  sun.shadow.camera.bottom = -20;
+  sun.shadow.bias = -0.0005;
   scene.add(sun);
 
-  const frontFill = new THREE.DirectionalLight('#CBD5E1', moodKey === 'daylight' ? 0.48 : 0.72);
+  const frontFill = new THREE.DirectionalLight(
+    '#E2E8F0',
+    isSilhouette ? 0.01 : act.fillMul
+  );
   frontFill.position.set(4, 10, 18);
   scene.add(frontFill);
 
-  await buildEnvironment(shot.env || 'intersection', shot, scene);
+  // Act Spotlight / Dramatic Silhouette Backdrop Contrast
+  let actSpot = null;
+  if (isSilhouette) {
+    const heroTarget = shot.characters?.[0]?.pos || shot.props?.[0]?.pos || [0, 1.4, 0];
+    const backdropGlow = makeSoftGlowSprite('#FF9B3D', 0.95);
+    backdropGlow.scale.set(18, 12, 1);
+    backdropGlow.position.set(heroTarget[0], 3.4, heroTarget[2] - 7.0);
+    scene.add(backdropGlow);
+    const rimLight = new THREE.DirectionalLight('#FFBA70', 2.6);
+    rimLight.position.set(heroTarget[0], 3.5, heroTarget[2] - 10.0);
+    scene.add(rimLight);
+  } else if (act.spotInt > 0.2) {
+    const heroTarget = shot.characters?.[0]?.pos || shot.props?.[0]?.pos || [0, 1.4, 0];
+    actSpot = new THREE.SpotLight(
+      actKey === 'climax' ? '#E0F2FE' : '#FFE4A0',
+      act.spotInt,
+      28,
+      Math.PI / 5,
+      0.55,
+      1.2
+    );
+    actSpot.position.set(heroTarget[0] - 2.2, 7.5, heroTarget[2] + 3.2);
+    actSpot.target.position.set(heroTarget[0], heroTarget[1] + 1.2, heroTarget[2]);
+    scene.add(actSpot, actSpot.target);
+  }
 
   const props = [];
+  await buildEnvironment(shot.env || 'intersection', shot, scene, props);
+
+  const propById = new Map();
   for (const p of (shot.props || [])) {
     const node = await buildProp(p);
     node.userData.propId = p.id || null;
-    scene.add(node); props.push(node);
+    if (p.parent && propById.has(p.parent)) {
+      mountOnSurface(node, propById.get(p.parent), p.pos || [0, 0, 0], p.snap_ground !== false);
+    } else {
+      scene.add(node);
+    }
+    if (p.id) propById.set(p.id, node);
+    props.push(node);
   }
+
   const emitters = [];
   for (const pe of (shot.particles || [])) {
-    const em = createParticleEmitter(pe); scene.add(em); emitters.push(em);
+    const em = createParticleEmitter(pe);
+    scene.add(em);
+    emitters.push(em);
   }
+
   const chars = [];
   for (const ch of (shot.characters || [])) {
-    const node = createCharacterNode(ch, mood); scene.add(node); chars.push(node);
+    const node = createCharacter3DNode(ch, mood);
+    if (isSilhouette) {
+      node.traverse((obj) => {
+        if (obj.isMesh && !obj.userData.isOutline && !obj.userData.isContactShadow) {
+          if (obj.material?.map === node.userData.faceTex) obj.visible = false;
+          else if (obj.material?.color) obj.material = toonMat('#111827');
+        }
+      });
+    }
+    scene.add(node);
+    chars.push(node);
   }
-  return { scene, chars, props, emitters };
+
+  return { scene, chars, props, emitters, sun, actKey, act };
 }
 
 function getShotAtTime(t) {
@@ -2011,24 +270,23 @@ function getShotAtTime(t) {
   return { shot: shots[shots.length - 1], index: shots.length - 1 };
 }
 
-// ---------- Camera Choreography Grammar ----------
+// ---------- Camera Director (Motivated Handheld Drift + Whip-Pan + Physical DOF) ----------
 function applyCameraGrammar(shot, built, localT, dur, absT) {
   const camSpec = shot.camera || {};
   const u = ease(localT / dur, camSpec.easing || 'easeInOut');
-  const move = (camSpec.move || '').toUpperCase();
+  const move = (camSpec.move || 'DOLLY_PUSH').toUpperCase();
 
-  let fPos = camSpec.from?.pos || [0, 2.2, 8.5];
-  let tPos = camSpec.to?.pos || fPos;
-  let fLook = camSpec.from?.lookAt || [0, 1.4, 0];
-  let tLook = camSpec.to?.lookAt || fLook;
-  let fFov = camSpec.from?.fov || 46;
-  let tFov = camSpec.to?.fov || fFov;
+  const fPos = camSpec.from?.pos || [0, 2.0, 5.2];
+  const tPos = camSpec.to?.pos || fPos;
+  const fLook = camSpec.from?.lookAt || [0, 1.45, 0];
+  const tLook = camSpec.to?.lookAt || fLook;
+  const fFov = camSpec.from?.fov || 46;
+  const tFov = camSpec.to?.fov || fFov;
 
   let cx, cy, cz, lx, ly, lz;
-
   if (move === 'ORBIT_ARC') {
     const pivot = camSpec.pivot || tLook;
-    const radius = camSpec.radius || 8.0;
+    const radius = camSpec.radius || Math.hypot(fPos[0] - pivot[0], fPos[2] - pivot[2]) || 6.5;
     const height = lerp(fPos[1], tPos[1], u);
     const a0 = (camSpec.start_deg ?? -28) * (Math.PI / 180);
     const a1 = (camSpec.end_deg ?? 38) * (Math.PI / 180);
@@ -2043,8 +301,8 @@ function applyCameraGrammar(shot, built, localT, dur, absT) {
       ? built.props.find((p) => p.userData?.propId === targetKey)
       : built.props[Number(targetKey)]) || built.props[0];
     const tp = target.position;
-    const offset = camSpec.offset || [-2.5, 2.6, 8.5];
-    const lookOff = camSpec.lookOffset || [0.0, 0.9, -1.0];
+    const offset = camSpec.offset || [-2.4, 2.2, 7.5];
+    const lookOff = camSpec.lookOffset || [0.0, 0.9, -0.8];
     cx = tp.x + offset[0]; cy = tp.y + offset[1]; cz = tp.z + offset[2];
     lx = tp.x + lookOff[0]; ly = tp.y + lookOff[1]; lz = tp.z + lookOff[2];
   } else {
@@ -2056,20 +314,28 @@ function applyCameraGrammar(shot, built, localT, dur, absT) {
     lz = lerp(fLook[2], tLook[2], u);
   }
 
+  // Subtle motivated handheld drift (zero dead-static frozen cameras!)
+  const drift = camSpec.handheld ?? 1.0;
+  cx += Math.sin(absT * 1.45) * 0.018 * drift;
+  cy += Math.cos(absT * 1.95) * 0.014 * drift;
+
+  // Impact Shake Spring
   const shakeAt = camSpec.shake_at ?? shot.start;
   const shakeAmp = camSpec.shake || 0;
   if (shakeAmp > 0) {
-    if (camSpec.shake_at !== undefined) {
-      const dt = absT - shakeAt;
-      if (dt >= 0 && dt < 0.25) {
-        const spring = Math.exp(-dt * 18.0);
-        cx += Math.sin(dt * 95.0) * shakeAmp * 0.22 * spring;
-        cy += Math.cos(dt * 82.0) * shakeAmp * 0.22 * spring;
-      }
-    } else {
-      cx += Math.sin(absT * 42.0) * 0.05 * shakeAmp;
-      cy += Math.cos(absT * 36.0) * 0.05 * shakeAmp;
+    const dt = absT - shakeAt;
+    if (dt >= 0 && dt < 0.28) {
+      const spring = Math.exp(-dt * 18.0);
+      cx += Math.sin(dt * 95.0) * shakeAmp * 0.22 * spring;
+      cy += Math.cos(dt * 82.0) * shakeAmp * 0.22 * spring;
     }
+  }
+
+  // Whip-Pan horizontal rotational kick on transition entry
+  let whipFactor = 0.0;
+  if (absT < TRANSITION_WHIP_UNTIL) {
+    whipFactor = clamp((TRANSITION_WHIP_UNTIL - absT) / 0.16, 0, 1);
+    lx += whipFactor * 3.8;
   }
 
   const newFov = lerp(fFov, tFov, u);
@@ -2079,120 +345,62 @@ function applyCameraGrammar(shot, built, localT, dur, absT) {
   }
   sharedCam.position.set(cx, cy, cz);
   sharedCam.lookAt(lx, ly, lz);
+
+  // Configure Physical DOF + 3-Act Grade Shader Uniforms
+  const framing = (shot.framing || '').toUpperCase();
+  const focusDistBase = Math.hypot(cx - lx, cy - ly, cz - lz);
+  let focusDist = focusDistBase;
+  if (Array.isArray(camSpec.rack_focus)) {
+    focusDist = lerp(camSpec.rack_focus[0], camSpec.rack_focus[1], ease(u, 'easeInOut'));
+  } else if (typeof camSpec.focus_dist === 'number') {
+    focusDist = camSpec.focus_dist;
+  }
+  const wantsDof = ['MACRO_ECU', 'INSERT', 'OTS', 'REACTION_CU'].includes(framing) || Boolean(camSpec.rack_focus) || camSpec.dof > 0;
+  gradePass.uniforms.uFocusDist.value = focusDist;
+  gradePass.uniforms.uFocusRange.value = framing === 'MACRO_ECU' || framing === 'INSERT' ? 1.4 : 2.6;
+  gradePass.uniforms.uDofAmount.value = camSpec.dof ?? (wantsDof ? 0.62 : 0.14);
+  gradePass.uniforms.uWhipBlur.value = whipFactor;
+
+  const act = built.act;
+  gradePass.uniforms.uShadowTint.value.set(...act.shadowTint);
+  gradePass.uniforms.uHighlightTint.value.set(...act.highlightTint);
+  gradePass.uniforms.uContrast.value = act.contrast;
+  gradePass.uniforms.uSaturation.value = act.saturation;
+  gradePass.uniforms.uVignette.value = act.vignette;
+
+  const fxList = shot.fx || [];
+  const hasSepia = fxList.some((f) => (typeof f === 'string' ? f : f.kind) === 'sepia_flashback');
+  gradePass.uniforms.uSepia.value = hasSepia ? 0.65 : 0.0;
+
+  if (shot.light_sweep && built.sun) {
+    const sf = shot.light_sweep.from || [14, 20, 14];
+    const st = shot.light_sweep.to || [-14, 16, 12];
+    built.sun.position.set(lerp(sf[0], st[0], u), lerp(sf[1], st[1], u), lerp(sf[2], st[2], u));
+  }
 }
 
-// ---------- Stylized Comic FX, Flashback Filters, Stamp Overlays (NO legacy cyan zigzag!) ----------
-function resolveFxActive(fxEntry, absT, shotStart) {
-  if (typeof fxEntry === 'string') return { kind: fxEntry, fxLocalT: absT - shotStart };
-  const at = fxEntry.at ?? shotStart;
-  if (absT < at) return null;
-  return {
-    kind: fxEntry.kind,
-    fxLocalT: absT - at,
-    pos: fxEntry.pos,
-    text: fxEntry.text,
-    color: fxEntry.color,
-  };
-}
-
-function drawComicFX(shot, absT, duration) {
+// Minimal Optical Lighting Washes ONLY (HUD banners & radial speed lines permanently purged!)
+function drawOpticalOverlay(shot, absT) {
   for (const entry of (shot.fx || [])) {
-    const resolved = resolveFxActive(entry, absT, shot.start);
-    if (!resolved) continue;
-    const { kind, fxLocalT, pos, text, color } = resolved;
-
-    if (kind === 'sepia_flashback') {
-      octx.save();
-      octx.fillStyle = 'rgba(180, 118, 48, 0.22)';
-      octx.fillRect(0, 0, W, H);
-      const vg = octx.createRadialGradient(W * 0.5, H * 0.48, W * 0.30, W * 0.5, H * 0.5, H * 0.72);
-      vg.addColorStop(0, 'rgba(69,26,3,0)'); vg.addColorStop(1, 'rgba(69,26,3,0.48)');
-      octx.fillStyle = vg; octx.fillRect(0, 0, W, H);
-      octx.restore();
-    } else if (kind === 'badge_tag' && text) {
-      octx.save();
-      octx.translate(W * 0.5, 130);
-      octx.font = '900 40px "Montserrat Black", "Segoe UI Black", sans-serif';
-      const tw = octx.measureText(text).width + 52;
-      octx.fillStyle = color || '#FEF08A';
-      octx.strokeStyle = '#141414';
-      octx.lineWidth = 7;
-      octx.beginPath(); octx.roundRect(-tw * 0.5, -34, tw, 68, 14); octx.fill(); octx.stroke();
-      octx.fillStyle = '#141414';
-      octx.textAlign = 'center'; octx.textBaseline = 'middle';
-      octx.fillText(text, 0, 2);
-      octx.restore();
-    } else if (kind === 'stamp_overlay' && text) {
-      // Bold slanted verdict stamp slam with overshoot scale!
-      const u = clamp(fxLocalT / 0.14, 0, 1);
-      const sc = lerp(2.2, 1.0, ease(u, 'easeOut'));
-      octx.save();
-      octx.translate(W * (pos ? pos[0] : 0.5), H * (pos ? pos[1] : 0.28));
-      octx.rotate(-0.14);
-      octx.scale(sc, sc);
-      octx.font = '900 72px "Montserrat Black", "Segoe UI Black", sans-serif';
-      const tw = octx.measureText(text).width + 64;
-      octx.fillStyle = 'rgba(255,253,247,0.92)';
-      octx.strokeStyle = color || '#DC2626';
-      octx.lineWidth = 14;
-      octx.beginPath(); octx.roundRect(-tw * 0.5, -56, tw, 112, 16); octx.fill(); octx.stroke();
-      octx.fillStyle = color || '#DC2626';
-      octx.textAlign = 'center'; octx.textBaseline = 'middle';
-      octx.fillText(text, 0, 4);
-      octx.restore();
-    } else if (kind === 'speed_lines') {
-      octx.save(); octx.strokeStyle = 'rgba(255,253,247,0.44)'; octx.lineWidth = 4;
-      const cx = W * 0.5, cy = H * 0.48;
-      for (let i = 0; i < 32; i++) {
-        const ang = (i / 32) * Math.PI * 2 + fxLocalT * 0.9;
-        const r0 = 360 + hashRand(i + Math.floor(fxLocalT * 15)) * 120;
-        octx.beginPath(); octx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
-        octx.lineTo(cx + Math.cos(ang) * 1150, cy + Math.sin(ang) * 1150); octx.stroke();
-      }
-      octx.restore();
-    } else if (kind === 'shockwave_shatter') {
-      const u = clamp(fxLocalT / Math.min(0.45, duration), 0, 1);
-      const alpha = 1.0 - u;
-      if (alpha > 0.02) {
-        octx.save();
-        octx.fillStyle = `rgba(255,253,247,${alpha * 0.30})`; octx.fillRect(0, 0, W, H);
-        octx.strokeStyle = `rgba(255,253,247,${alpha * 0.85})`; octx.lineWidth = 5;
-        const ox = W * (pos ? pos[0] : 0.5), oy = H * (pos ? pos[1] : 0.45);
-        for (let i = 0; i < 16; i++) {
-          const ang = (i / 16) * Math.PI * 2;
-          octx.beginPath(); octx.moveTo(ox, oy);
-          for (let k = 1; k <= 4; k++) {
-            const r = k * 230 * (0.4 + u);
-            octx.lineTo(ox + Math.cos(ang + (hashRand(i * k) - 0.5) * 0.12) * r, oy + Math.sin(ang + (hashRand(i * k) - 0.5) * 0.12) * r);
-          }
-          octx.stroke();
-        }
-        octx.restore();
-      }
-    } else if (kind === 'police_sirens') {
+    const kind = typeof entry === 'string' ? entry : entry.kind;
+    if (kind === 'police_sirens') {
       const pulse = Math.sin(absT * 10.0);
-      const redA = Math.max(0, pulse) * 0.20, blueA = Math.max(0, -pulse) * 0.20;
+      const redA = Math.max(0, pulse) * 0.18, blueA = Math.max(0, -pulse) * 0.18;
       if (redA > 0.02) {
-        const gL = octx.createLinearGradient(0, 0, W * 0.30, 0);
+        const gL = octx.createLinearGradient(0, 0, W * 0.28, 0);
         gL.addColorStop(0, `rgba(239,68,68,${redA})`); gL.addColorStop(1, 'rgba(239,68,68,0)');
-        octx.fillStyle = gL; octx.fillRect(0, 0, W * 0.30, H);
+        octx.fillStyle = gL; octx.fillRect(0, 0, W * 0.28, H);
       }
       if (blueA > 0.02) {
-        const gR = octx.createLinearGradient(W, 0, W * 0.70, 0);
+        const gR = octx.createLinearGradient(W, 0, W * 0.72, 0);
         gR.addColorStop(0, `rgba(59,130,246,${blueA})`); gR.addColorStop(1, 'rgba(59,130,246,0)');
-        octx.fillStyle = gR; octx.fillRect(W * 0.70, 0, W * 0.30, H);
+        octx.fillStyle = gR; octx.fillRect(W * 0.72, 0, W * 0.28, H);
       }
-    } else if (kind === 'sun_vignette') {
-      octx.save();
-      const vg = octx.createRadialGradient(W * 0.5, H * 0.48, W * 0.38, W * 0.5, H * 0.5, H * 0.72);
-      vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(15,23,42,0.28)');
-      octx.fillStyle = vg; octx.fillRect(0, 0, W, H);
-      octx.restore();
     }
   }
 }
 
-// Global Uninterrupted Top-Level Subtitle Overlay (NEVER nested in scenes!)
+// Global Uninterrupted Lower-Third Subtitles (1-3 words, bold white sans-serif + crisp dark outline)
 function drawCaption(t) {
   let active = null;
   for (const c of CAPTIONS) {
@@ -2215,7 +423,7 @@ function drawCaption(t) {
   octx.lineJoin = 'round'; octx.miterLimit = 2;
 
   const text = active.text;
-  octx.shadowColor = 'rgba(0,0,0,0.65)'; octx.shadowBlur = 12; octx.shadowOffsetY = 6;
+  octx.shadowColor = 'rgba(0,0,0,0.65)'; octx.shadowBlur = 10; octx.shadowOffsetY = 5;
   octx.strokeStyle = '#141414'; octx.lineWidth = 14;
   octx.strokeText(text, 0, 0);
 
@@ -2236,14 +444,20 @@ function drawCaption(t) {
   octx.restore();
 }
 
-// ---------- Public Control API ----------
+// ---------- Public Render API ----------
 window.initStoryboard = async (sb, caps) => {
   STORYBOARD = sb;
   CAPTIONS = caps || [];
+  const shots = STORYBOARD.shots || [];
+  TOTAL_DURATION = Math.max(
+    Number(sb.duration || 0),
+    ...shots.map((s) => Number(s.end || 0)),
+    1
+  );
   SCENE_CACHE.clear();
   LAST_SHOT_INDEX = -1;
   TRANSITION_DIP_UNTIL = -1;
-  const shots = STORYBOARD.shots || [];
+  TRANSITION_WHIP_UNTIL = -1;
   for (let i = 0; i < shots.length; i++) {
     SCENE_CACHE.set(i, await buildShotScene(shots[i]));
   }
@@ -2257,59 +471,22 @@ window.renderAtTime = (t) => {
   const localT = clamp(t - shot.start, 0, dur);
   const u = ease(localT / dur, shot.camera?.easing || 'easeInOut');
 
-  if (LAST_SHOT_INDEX !== -1 && LAST_SHOT_INDEX !== index && (shot.transition || 'cut') === 'dip') {
-    TRANSITION_DIP_UNTIL = shot.start + 0.12;
+  if (LAST_SHOT_INDEX !== -1 && LAST_SHOT_INDEX !== index) {
+    if ((shot.transition || 'cut') === 'dip') TRANSITION_DIP_UNTIL = shot.start + 0.12;
+    if ((shot.transition || 'cut') === 'whip_pan') TRANSITION_WHIP_UNTIL = shot.start + 0.16;
   }
   LAST_SHOT_INDEX = index;
 
+  updateWaterShaders(t);
+
   for (const pr of built.props) {
-    const sp = pr.userData.spec;
-    const dest = sp.move_to || sp.to;
-    if (dest && sp.pos) {
-      const p0 = sp.start_u ?? 0.0, p1 = sp.end_u ?? 1.0;
-      const pu = ease(clamp((u - p0) / Math.max(0.01, p1 - p0), 0, 1), sp.move_ease || 'easeOut');
-      pr.position.set(lerp(sp.pos[0], dest[0], pu), lerp(sp.pos[1], dest[1], pu), lerp(sp.pos[2], dest[2], pu));
-      if (Array.isArray(pr.userData.wheels)) {
-        const distTraveled = Math.hypot(dest[0] - sp.pos[0], dest[2] - sp.pos[2]) * pu;
-        for (const w of pr.userData.wheels) w.rotation.z = -distTraveled / 0.34;
-      }
-    }
-    if (pr.userData.sway) pr.rotation.z = Math.sin(t * 2.2) * 0.035;
-    if (pr.userData.bob && sp.pos) pr.position.y = sp.pos[1] + Math.sin(t * 2.1) * 0.05;
-    if (pr.userData.propeller) pr.userData.propeller.rotation.x = t * 42;
-    if (sp.fall_at !== undefined && sp.pos) {
-      const ft = localT - sp.fall_at;
-      if (ft >= 0) {
-        const fu = ease(clamp(ft / 0.55, 0, 1), 'easeIn');
-        pr.rotation.z = -fu * 1.42;
-      } else {
-        pr.rotation.z = (ft > -0.6 && Math.abs(Math.sin(t * 22)) > 0.7) ? Math.sin(t * 36) * 0.04 : 0;
-      }
-    }
-    if (sp.spin) {
-      pr.rotation.x += (sp.spin[0] || 0) * 0.1;
-      pr.rotation.y += (sp.spin[1] || 0) * 0.1;
-      pr.rotation.z += (sp.spin[2] || 0) * 0.1;
-    }
+    updatePropAnimations(pr, t, localT, u);
   }
 
   applyCameraGrammar(shot, built, localT, dur, t);
 
-  const charStep = Math.floor(localT * 24);
-  for (const chMesh of built.chars) {
-    const sp = chMesh.userData.spec;
-    const effTime = sp.freeze ? 0.0 : (charStep / 24);
-    if (chMesh.userData.lastStep !== charStep && (!sp.freeze || chMesh.userData.lastStep === -1)) {
-      drawStickCharacter(chMesh.userData.ctx, sp, effTime, chMesh.userData.mood);
-      chMesh.userData.tex.needsUpdate = true;
-      chMesh.userData.lastStep = charStep;
-    }
-    const chDest = sp.move_to || sp.to;
-    if (chDest) {
-      const bp = chMesh.userData.basePos, mt = chDest;
-      chMesh.position.set(lerp(bp[0], mt[0], u), lerp(bp[1], mt[1], u) + chMesh.userData.h * 0.46, lerp(bp[2], mt[2], u));
-    }
-    chMesh.lookAt(sharedCam.position.x, chMesh.position.y, sharedCam.position.z);
+  for (const chRoot of built.chars) {
+    updateCharacter3DNode(chRoot, localT, u);
   }
 
   for (const em of built.emitters) {
@@ -2320,14 +497,13 @@ window.renderAtTime = (t) => {
   composer.render();
 
   octx.clearRect(0, 0, W, H);
-  // Subtle clean flash dip ONLY on explicit dip cuts (never ghosted transparent duplicate characters!)
   if (t < TRANSITION_DIP_UNTIL && shot.transition === 'dip') {
     const a = clamp((TRANSITION_DIP_UNTIL - t) / 0.12, 0, 1) * 0.45;
     octx.fillStyle = `rgba(15,23,42,${a})`;
     octx.fillRect(0, 0, W, H);
   }
-  drawComicFX(shot, t, dur);
-  drawCaption(t); // Global top-level caption layer drawn last on EVERY single frame!
+  drawOpticalOverlay(shot, t);
+  drawCaption(t);
   return true;
 };
 </script>
