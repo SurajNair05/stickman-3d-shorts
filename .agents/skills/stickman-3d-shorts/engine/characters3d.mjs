@@ -8,6 +8,7 @@ import {
   addToonOutline,
   toonBox,
   toonCyl,
+  toonSphere,
   makeGroundContactShadow,
   makeSoftGlowSprite,
 } from './toon_core.mjs';
@@ -18,8 +19,9 @@ const EXPR_ALIASES = {
   panicked: 'shocked_wide',
   angry: 'angry_yell',
   furious: 'fuming_rage',
-  focus: 'anime_locked_in_glint',
-  sniper: 'anime_locked_in_glint',
+  focus: 'sharp_focus',
+  sniper: 'sharp_focus',
+  anime_locked_in_glint: 'sharp_focus',
   sweating: 'sweating_nervous',
   nervous: 'sweating_nervous',
   happy: 'happy_laugh',
@@ -29,16 +31,16 @@ const EXPR_ALIASES = {
 const OUTFIT_PALETTES = {
   police: { fill: '#2B4EA8', shade: '#1E3A8A', trim: '#FACC15' },
   scientist: { fill: '#F8FAFC', shade: '#D6E0EB', trim: '#38BDF8' },
-  suit: { fill: '#35455C', shade: '#232E3E', trim: '#EF4444' },
+  suit: { fill: '#3B4D6B', shade: '#243147', trim: '#EF4444' },
   hoodie: { fill: '#E54D45', shade: '#991B1B', trim: '#FAF6EB' },
   soldier_khaki: { fill: '#C7AE58', shade: '#9A833B', trim: '#4A361D' },
   soldier_grey: { fill: '#7B8494', shade: '#5A6373', trim: '#475569' },
   general_officer: { fill: '#607080', shade: '#475569', trim: '#DC2626' },
-  navy_captain: { fill: '#1E3A6E', shade: '#13264B', trim: '#FACC15' },
-  navy_sailor: { fill: '#27467A', shade: '#192F57', trim: '#F8FAFC' },
-  victorian_dress: { fill: '#7F1D1D', shade: '#450A0A', trim: '#FDE68A' },
-  clockmaker: { fill: '#785337', shade: '#4D321C', trim: '#EAB308' },
-  reporter: { fill: '#475569', shade: '#334155', trim: '#F8FAFC' },
+  navy_captain: { fill: '#24457F', shade: '#162C54', trim: '#FACC15' },
+  navy_sailor: { fill: '#2C4F8A', shade: '#1B345E', trim: '#F8FAFC' },
+  victorian_dress: { fill: '#8B2626', shade: '#561313', trim: '#FDE68A' },
+  clockmaker: { fill: '#8C5B36', shade: '#59371D', trim: '#EAB308' },
+  reporter: { fill: '#576880', shade: '#3A4659', trim: '#F8FAFC' },
 };
 
 export function resolveCharacterState(baseSpec, localT) {
@@ -142,13 +144,20 @@ export function drawFaceCanvas(ctx, spec, localT) {
     ctx.moveTo(rx - 12, eyeY - 28); ctx.lineTo(rx + 20, eyeY - 16); ctx.stroke();
     ctx.beginPath(); ctx.arc(lx, eyeY, 9, 0, Math.PI * 2); ctx.arc(rx, eyeY, 9, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(cx, mouthY + 6, 15, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
-  } else if (expr === 'anime_locked_in_glint') {
-    ctx.lineWidth = 9.5;
-    ctx.beginPath(); ctx.moveTo(lx - 22, eyeY - 18); ctx.lineTo(lx + 16, eyeY - 9);
-    ctx.moveTo(rx + 22, eyeY - 18); ctx.lineTo(rx - 16, eyeY - 9); ctx.stroke();
-    ctx.fillStyle = '#38BDF8'; ctx.beginPath(); ctx.ellipse(lx, eyeY + 4, 16, 8, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(lx, eyeY + 4, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#141414'; ctx.beginPath(); ctx.ellipse(rx, eyeY + 4, 13, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (expr === 'sharp_focus' || expr === 'anime_locked_in_glint') {
+    ctx.lineWidth = 9.0;
+    ctx.beginPath(); ctx.moveTo(lx - 22, eyeY - 18); ctx.lineTo(lx + 16, eyeY - 10);
+    ctx.moveTo(rx + 22, eyeY - 18); ctx.lineTo(rx - 16, eyeY - 10); ctx.stroke();
+    if (spec.allow_sci_fi_eyes === true && expr === 'anime_locked_in_glint') {
+      ctx.fillStyle = '#38BDF8'; ctx.beginPath(); ctx.ellipse(lx, eyeY + 4, 16, 8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(lx, eyeY + 4, 6, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // Grounded focused narrowed eyes (NO arbitrary sci-fi laser glow)
+      ctx.fillStyle = '#141414';
+      ctx.beginPath(); ctx.ellipse(lx, eyeY + 2, 13, 6.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(rx, eyeY + 2, 13, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.lineWidth = 6.5; ctx.beginPath(); ctx.moveTo(cx - 14, mouthY + 2); ctx.lineTo(cx + 16, mouthY); ctx.stroke();
   } else {
     const bb = Math.sin(localT * 3.8) * 2.5;
     ctx.lineWidth = 7.5;
@@ -182,68 +191,190 @@ export function drawFaceCanvas(ctx, spec, localT) {
   }
 }
 
-// True 3D Cel-Shaded Hats mounted on headPivot
-function buildHat3D(hat, headR) {
+// Helper: Single-piece welded 56-segment Lathe hat geometry (zero detached floating brims!)
+function makeWeldedHat(pts, colorHex, bandOpts = null) {
+  const geo = new THREE.LatheGeometry(pts, 56);
+  geo.computeVertexNormals();
+  let mat;
+  if (bandOpts) {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = colorHex; ctx.fillRect(0, 0, 64, 128);
+    ctx.fillStyle = bandOpts.color;
+    ctx.fillRect(0, Math.round(bandOpts.v0 * 128), 64, Math.max(4, Math.round((bandOpts.v1 - bandOpts.v0) * 128)));
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    mat = toonMat('#FFFFFF', tex);
+  } else {
+    mat = toonMat(colorHex);
+  }
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  addToonOutline(mesh, { thickness: 1.0, creaseAngle: 42 });
+  return mesh;
+}
+
+// True 3D Cel-Shaded Welded Hats mounted snugly on headCenter
+function buildHat3D(hat, headR, customColor = null) {
   const g = new THREE.Group();
   if (!hat || hat === 'none') return g;
   const r = headR;
 
   if (hat === 'police_cap') {
-    const crown = toonCyl(r * 1.15, r * 0.96, r * 0.44, 14, '#2B4EA8');
-    crown.position.y = r * 0.84; g.add(crown);
-    const band = toonCyl(r * 0.98, r * 0.98, r * 0.16, 14, '#0F172A');
-    band.position.y = r * 0.62; g.add(band);
-    const visor = toonBox(r * 1.45, r * 0.08, r * 0.72, '#0F172A');
-    visor.position.set(0, r * 0.56, r * 0.74); visor.rotation.x = 0.16; g.add(visor);
-    const badge = toonCyl(r * 0.18, r * 0.18, r * 0.08, 10, '#EAB308');
-    badge.rotation.x = Math.PI / 2; badge.position.set(0, r * 0.85, r * 0.96); g.add(badge);
+    const crown = makeWeldedHat([
+      new THREE.Vector2(0.0, 0.50 * r), new THREE.Vector2(0.95 * r, 0.50 * r),
+      new THREE.Vector2(1.00 * r, 0.66 * r), new THREE.Vector2(1.16 * r, 0.96 * r),
+      new THREE.Vector2(0.0, 1.05 * r),
+    ], customColor || '#2B4EA8', { color: '#1A2336', v0: 0.55, v1: 0.72 });
+    const visor = toonBox(r * 1.38, r * 0.08, r * 0.66, '#1A2336');
+    visor.position.set(0, r * 0.54, r * 0.72); visor.rotation.x = 0.16;
+    const badge = toonCyl(r * 0.16, r * 0.16, r * 0.07, 48, '#EAB308');
+    badge.rotation.x = Math.PI / 2; badge.position.set(0, r * 0.84, r * 1.02);
+    g.add(crown, visor, badge);
   } else if (hat === 'victorian_hat' || hat === 'bonnet') {
-    const brim = toonCyl(r * 1.48, r * 1.48, r * 0.08, 18, '#450A0A');
-    brim.position.y = r * 0.68; g.add(brim);
-    const dome = toonCyl(r * 0.86, r * 0.96, r * 0.46, 14, hat === 'bonnet' ? '#4338CA' : '#7F1D1D');
-    dome.position.y = r * 0.92; g.add(dome);
-    const ribbon = toonCyl(r * 0.98, r * 0.98, r * 0.14, 14, '#FDE68A');
-    ribbon.position.y = r * 0.76; g.add(ribbon);
+    const col = customColor || (hat === 'bonnet' ? '#4338CA' : '#7F1D1D');
+    const hatMesh = makeWeldedHat([
+      new THREE.Vector2(0.0, 0.54 * r),
+      new THREE.Vector2(1.46 * r, 0.54 * r),
+      new THREE.Vector2(1.48 * r, 0.62 * r),
+      new THREE.Vector2(0.98 * r, 0.66 * r),
+      new THREE.Vector2(0.92 * r, 1.04 * r),
+      new THREE.Vector2(0.76 * r, 1.12 * r),
+      new THREE.Vector2(0.0, 1.14 * r),
+    ], col, { color: '#FDE68A', v0: 0.42, v1: 0.56 });
+    g.add(hatMesh);
   } else if (hat === 'top_hat') {
-    const brim = toonCyl(r * 1.38, r * 1.38, r * 0.07, 18, '#1E293B');
-    brim.position.y = r * 0.70; g.add(brim);
-    const stovepipe = toonCyl(r * 0.82, r * 0.78, r * 0.95, 14, '#1E293B');
-    stovepipe.position.y = r * 1.18; g.add(stovepipe);
-    const band = toonCyl(r * 0.82, r * 0.82, r * 0.16, 14, '#DC2626');
-    band.position.y = r * 0.80; g.add(band);
+    const hatMesh = makeWeldedHat([
+      new THREE.Vector2(0.0, 0.56 * r),
+      new THREE.Vector2(1.36 * r, 0.56 * r),
+      new THREE.Vector2(1.36 * r, 0.63 * r),
+      new THREE.Vector2(0.84 * r, 0.66 * r),
+      new THREE.Vector2(0.86 * r, 1.54 * r),
+      new THREE.Vector2(0.0, 1.56 * r),
+    ], customColor || '#232B3A', { color: '#DC2626', v0: 0.55, v1: 0.68 });
+    g.add(hatMesh);
   } else if (hat === 'flat_cap') {
-    const crown = new THREE.Mesh(new THREE.SphereGeometry(r * 1.04, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45), toonMat('#64748B'));
-    crown.scale.set(1.02, 0.58, 1.16);
-    crown.position.set(0, r * 0.56, -r * 0.05);
-    addToonOutline(crown, { thickness: 1.0 }); g.add(crown);
-    const bill = toonBox(r * 1.3, r * 0.07, r * 0.65, '#475569');
-    bill.position.set(0, r * 0.55, r * 0.68); bill.rotation.x = 0.14; g.add(bill);
+    const capGeo = new THREE.SphereGeometry(r * 1.07, 56, 32, 0, Math.PI * 2, 0, Math.PI * 0.44);
+    capGeo.computeVertexNormals();
+    const crown = new THREE.Mesh(capGeo, toonMat(customColor || '#64748B'));
+    crown.scale.set(1.06, 0.56, 1.15);
+    crown.position.set(0, r * 0.56, -r * 0.04);
+    addToonOutline(crown, { thickness: 1.0, creases: false });
+    const bill = toonBox(r * 1.24, r * 0.08, r * 0.60, '#475569');
+    bill.position.set(0, r * 0.56, r * 0.70); bill.rotation.x = 0.14;
+    g.add(crown, bill);
   } else if (hat === 'naval_cap') {
-    const crown = toonCyl(r * 1.15, r * 0.96, r * 0.44, 14, '#F8FAFC');
-    crown.position.y = r * 0.84; g.add(crown);
-    const band = toonCyl(r * 0.98, r * 0.98, r * 0.16, 14, '#1E3A8A');
-    band.position.y = r * 0.62; g.add(band);
-    const visor = toonBox(r * 1.4, r * 0.08, r * 0.68, '#0F172A');
-    visor.position.set(0, r * 0.56, r * 0.72); visor.rotation.x = 0.14; g.add(visor);
-    const emblem = toonCyl(r * 0.17, r * 0.17, r * 0.08, 10, '#FACC15');
-    emblem.rotation.x = Math.PI / 2; emblem.position.set(0, r * 0.85, r * 0.96); g.add(emblem);
+    const crown = makeWeldedHat([
+      new THREE.Vector2(0.0, 0.52 * r), new THREE.Vector2(0.95 * r, 0.52 * r),
+      new THREE.Vector2(1.00 * r, 0.66 * r), new THREE.Vector2(1.16 * r, 0.96 * r),
+      new THREE.Vector2(0.0, 1.05 * r),
+    ], customColor || '#F8FAFC', { color: '#1E3A8A', v0: 0.55, v1: 0.72 });
+    const visor = toonBox(r * 1.38, r * 0.08, r * 0.64, '#1A2336');
+    visor.position.set(0, r * 0.56, r * 0.70); visor.rotation.x = 0.14;
+    const emblem = toonCyl(r * 0.16, r * 0.16, r * 0.07, 48, '#FACC15');
+    emblem.rotation.x = Math.PI / 2; emblem.position.set(0, r * 0.84, r * 1.00);
+    g.add(crown, visor, emblem);
   } else if (hat === 'sailor_cap') {
-    const rim = toonCyl(r * 1.04, r * 1.04, r * 0.24, 14, '#F8FAFC');
-    rim.position.y = r * 0.78; g.add(rim);
-    const top = toonCyl(r * 0.92, r * 0.92, r * 0.20, 14, '#E2E8F0');
-    top.position.y = r * 0.92; g.add(top);
+    const hatMesh = makeWeldedHat([
+      new THREE.Vector2(0.0, 0.58 * r), new THREE.Vector2(1.02 * r, 0.58 * r),
+      new THREE.Vector2(1.08 * r, 0.82 * r), new THREE.Vector2(0.92 * r, 1.00 * r),
+      new THREE.Vector2(0.0, 1.02 * r),
+    ], customColor || '#F8FAFC', { color: '#CBD5E1', v0: 0.30, v1: 0.50 });
+    g.add(hatMesh);
   } else if (hat === 'brodie_helmet') {
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(r * 1.02, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), toonMat('#6B7038'));
-    dome.position.y = r * 0.42; addToonOutline(dome, { thickness: 1.0 }); g.add(dome);
-    const brim = toonCyl(r * 1.38, r * 1.42, r * 0.07, 16, '#6B7038');
-    brim.position.y = r * 0.44; g.add(brim);
+    const helmet = makeWeldedHat([
+      new THREE.Vector2(0.0, 0.44 * r), new THREE.Vector2(1.40 * r, 0.44 * r),
+      new THREE.Vector2(1.38 * r, 0.50 * r), new THREE.Vector2(0.98 * r, 0.56 * r),
+      new THREE.Vector2(0.75 * r, 0.94 * r), new THREE.Vector2(0.0, 1.05 * r),
+    ], customColor || '#6B7038');
+    g.add(helmet);
   } else if (hat === 'stahlhelm') {
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(r * 1.06, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), toonMat('#64748B'));
-    dome.position.y = r * 0.36; addToonOutline(dome, { thickness: 1.0 }); g.add(dome);
-    const flare = toonCyl(r * 1.08, r * 1.24, r * 0.24, 14, '#64748B');
-    flare.position.y = r * 0.34; g.add(flare);
+    const helmet = makeWeldedHat([
+      new THREE.Vector2(0.0, 0.32 * r), new THREE.Vector2(1.22 * r, 0.32 * r),
+      new THREE.Vector2(1.04 * r, 0.56 * r), new THREE.Vector2(0.92 * r, 0.92 * r),
+      new THREE.Vector2(0.0, 1.06 * r),
+    ], customColor || '#64748B');
+    g.add(helmet);
   }
   return g;
+}
+
+// Crisp flush wrapped clothing artwork directly onto 64-segment rounded torso UVs (NO floating front rectangles!)
+const TORSO_TEX_CACHE = new Map();
+function makeTorsoOutfitTex(outfit, pal) {
+  const ck = `${outfit}_${pal.fill}_${pal.shade}_${pal.trim}`;
+  if (TORSO_TEX_CACHE.has(ck)) return TORSO_TEX_CACHE.get(ck);
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const ctx = c.getContext('2d');
+  // Base coat fill
+  ctx.fillStyle = pal.fill;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Subtle vertical back-shadow & front highlight fold gradient around front u=0.5 (x=256)
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.fillRect(0, 0, 110, 256);
+  ctx.fillRect(402, 0, 110, 256);
+
+  const cx = 256;
+  if (outfit === 'victorian_dress') {
+    // Lace caplet collar V + cameo brooch + waist sash strip
+    ctx.fillStyle = pal.trim; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(cx - 58, 0); ctx.lineTo(cx, 66); ctx.lineTo(cx + 58, 0); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#EAB308';
+    ctx.beginPath(); ctx.arc(cx, 52, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#232834'; ctx.fillRect(0, 206, 512, 26);
+  } else if (outfit === 'clockmaker' || outfit === 'reporter' || outfit === 'suit') {
+    // Crisp curved vest/jacket lapels + cream shirt V + collar & tie/watch chain + flush tailored waist pockets
+    ctx.fillStyle = '#FAF6EB'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(cx - 34, 0); ctx.lineTo(cx, 88); ctx.lineTo(cx + 34, 0); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = outfit === 'clockmaker' ? '#B45309' : outfit === 'reporter' ? '#0284C7' : pal.trim;
+    ctx.beginPath(); ctx.moveTo(cx - 8, 8); ctx.lineTo(cx + 8, 8); ctx.lineTo(cx + 6, 98); ctx.lineTo(cx, 112); ctx.lineTo(cx - 6, 98); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = pal.shade; ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
+    ctx.strokeRect(cx - 64, 110, 36, 24); ctx.strokeRect(cx + 28, 110, 36, 24);
+    if (outfit === 'clockmaker') {
+      ctx.strokeStyle = '#EAB308'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(cx, 136, 36, 0.25, Math.PI - 0.25); ctx.stroke();
+    } else if (outfit === 'reporter') {
+      ctx.fillStyle = '#FEF08A'; ctx.fillRect(cx + 32, 82, 26, 18); ctx.strokeRect(cx + 32, 82, 26, 18);
+    }
+    ctx.fillStyle = '#1E2430'; ctx.fillRect(0, 202, 512, 24);
+    ctx.fillStyle = '#CBD5E1'; ctx.fillRect(cx - 14, 200, 28, 28);
+  } else if (outfit === 'police') {
+    ctx.fillStyle = '#1A2336';
+    ctx.beginPath(); ctx.moveTo(cx - 32, 0); ctx.lineTo(cx, 80); ctx.lineTo(cx + 32, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#EAB308'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cx + 38, 66, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#1E2430'; ctx.fillRect(0, 200, 512, 26);
+    ctx.fillStyle = '#CBD5E1'; ctx.fillRect(cx - 14, 198, 28, 30);
+  } else if (outfit === 'scientist') {
+    ctx.fillStyle = '#38BDF8'; ctx.beginPath(); ctx.moveTo(cx - 36, 0); ctx.lineTo(cx, 88); ctx.lineTo(cx + 36, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(cx, 88); ctx.lineTo(cx, 256); ctx.stroke();
+    for (const by of [118, 160, 202]) {
+      ctx.fillStyle = '#475569'; ctx.beginPath(); ctx.arc(cx - 12, by, 6, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeRect(cx + 28, 86, 30, 32);
+    ctx.fillStyle = '#EF4444'; ctx.fillRect(cx + 36, 76, 6, 18);
+  } else if (outfit === 'navy_captain' || outfit === 'navy_sailor' || outfit === 'general_officer') {
+    ctx.fillStyle = '#F8FAFC'; ctx.beginPath(); ctx.moveTo(cx - 38, 0); ctx.lineTo(cx, 82); ctx.lineTo(cx + 38, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = pal.trim;
+    for (const by of [105, 145, 185]) {
+      ctx.beginPath(); ctx.arc(cx - 16, by, 6, 0, Math.PI * 2); ctx.arc(cx + 16, by, 6, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#1E2430'; ctx.fillRect(0, 202, 512, 24);
+  } else {
+    // Hoodie / Soldier crisp flat painted seams & drawstrings
+    ctx.fillStyle = pal.shade; ctx.fillRect(cx - 46, 152, 92, 62);
+    ctx.strokeStyle = '#FAF6EB'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(cx - 20, 4); ctx.lineTo(cx - 22, 86); ctx.moveTo(cx + 20, 4); ctx.lineTo(cx + 22, 86); ctx.stroke();
+    ctx.fillStyle = '#232834'; ctx.fillRect(0, 212, 512, 24);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  TORSO_TEX_CACHE.set(ck, tex);
+  return tex;
 }
 
 // True 3D Hand-Anchored Props mounted inside rightHandSocket
@@ -311,16 +442,20 @@ function buildHeldProp3D(kind, u) {
     sheet.position.set(0, 0.06 * u, 0.08 * u);
     g.add(sheet);
   } else if (k === 'camera') {
-    const body = toonBox(0.24 * u, 0.16 * u, 0.14 * u, '#1E293B');
-    const lens = toonCyl(0.055 * u, 0.065 * u, 0.14 * u, 12, '#475569');
+    const body = toonBox(0.24 * u, 0.16 * u, 0.14 * u, '#232B3A');
+    const lens = toonCyl(0.055 * u, 0.065 * u, 0.14 * u, 48, '#475569');
     lens.rotation.x = Math.PI / 2; lens.position.z = 0.10 * u;
-    g.add(body, lens);
+    const flashDome = new THREE.Mesh(new THREE.SphereGeometry(0.065 * u, 24, 18), new THREE.MeshBasicMaterial({ color: '#FEF9C3' }));
+    flashDome.position.set(0.08 * u, 0.11 * u, 0.04 * u);
+    const flashHalo = makeSoftGlowSprite('#FEF9C3', 0.65);
+    flashHalo.scale.set(0.85 * u, 0.85 * u, 1); flashHalo.position.set(0.08 * u, 0.11 * u, 0.12 * u);
+    g.add(body, lens, flashDome, flashHalo);
   } else if (k === 'coin') {
-    const coin = toonCyl(0.08 * u, 0.08 * u, 0.025 * u, 14, '#FACC15');
+    const coin = toonCyl(0.085 * u, 0.085 * u, 0.025 * u, 48, '#FACC15');
     coin.rotation.z = Math.PI / 2; coin.position.set(0, 0.04 * u, 0.05 * u);
     g.add(coin);
   } else if (k === 'mug') {
-    const cup = toonCyl(0.075 * u, 0.065 * u, 0.14 * u, 12, '#D97706');
+    const cup = toonCyl(0.075 * u, 0.065 * u, 0.14 * u, 48, '#D97706');
     cup.position.set(0, 0.04 * u, 0.05 * u);
     g.add(cup);
   } else if (k === 'binoculars') {
@@ -344,89 +479,41 @@ function buildHeldProp3D(kind, u) {
   return g;
 }
 
-// Costume 3D detail attachments on Torso (min 4 distinct sculpted details per outfit)
+// Minimal sculptural torso overlays (e.g. flared Victorian bell skirt or naval epaulets — ZERO boxy chest cubes!)
 function addOutfitDetails3D(torsoPivot, outfit, pal, h) {
   const tw = 0.155 * h;
   const th = 0.28 * h;
   const td = 0.105 * h;
-  const fz = td * 0.92;
 
-  if (outfit === 'police') {
-    const tie = toonBox(tw * 0.18, th * 0.48, 0.02 * h, '#0F172A');
-    tie.position.set(0, th * 0.62, fz + 0.01 * h); torsoPivot.add(tie);
-    const badge = toonCyl(tw * 0.15, tw * 0.15, 0.025 * h, 10, '#EAB308');
-    badge.rotation.x = Math.PI / 2; badge.position.set(tw * 0.36, th * 0.72, fz + 0.012 * h); torsoPivot.add(badge);
-    for (const px of [-tw * 0.34, tw * 0.34]) {
-      const pocket = toonBox(tw * 0.30, th * 0.18, 0.025 * h, pal.shade);
-      pocket.position.set(px, th * 0.48, fz); torsoPivot.add(pocket);
-    }
-    const belt = toonCyl(tw * 0.96, tw * 0.98, th * 0.13, 14, '#0F172A');
-    belt.scale.set(1.0, 1.0, 0.72); belt.position.y = th * 0.16; torsoPivot.add(belt);
-    const buckle = toonBox(tw * 0.26, th * 0.15, 0.04 * h, '#CBD5E1');
-    buckle.position.set(0, th * 0.16, fz + 0.01 * h); torsoPivot.add(buckle);
-  } else if (outfit === 'victorian_dress') {
-    const lace = toonCyl(tw * 0.65, tw * 1.05, th * 0.22, 12, pal.trim);
-    lace.scale.set(1, 1, 0.72); lace.position.y = th * 0.85; torsoPivot.add(lace);
-    const brooch = toonCyl(tw * 0.14, tw * 0.14, 0.03 * h, 10, '#EAB308');
-    brooch.rotation.x = Math.PI / 2; brooch.position.set(0, th * 0.76, fz + 0.02 * h); torsoPivot.add(brooch);
-    const sash = toonCyl(tw * 0.96, tw * 0.96, th * 0.12, 14, '#141414');
-    sash.scale.set(1, 1, 0.72); sash.position.y = th * 0.24; torsoPivot.add(sash);
-    const skirt = toonCyl(tw * 0.92, tw * 1.48, th * 0.72, 14, pal.fill);
-    skirt.scale.set(1, 1, 0.80); skirt.position.y = -th * 0.14; torsoPivot.add(skirt);
-  } else if (outfit === 'clockmaker' || outfit === 'reporter' || outfit === 'suit') {
-    const shirtV = toonBox(tw * 0.38, th * 0.42, 0.025 * h, '#FAF6EB');
-    shirtV.position.set(0, th * 0.72, fz); torsoPivot.add(shirtV);
-    const tieCol = outfit === 'clockmaker' ? '#EAB308' : outfit === 'reporter' ? '#38BDF8' : pal.trim;
-    const tie = toonBox(tw * 0.15, th * 0.44, 0.03 * h, tieCol);
-    tie.position.set(0, th * 0.60, fz + 0.01 * h); torsoPivot.add(tie);
-    for (const bx of [-tw * 0.34, tw * 0.34]) {
-      const pocket = toonBox(tw * 0.28, th * 0.18, 0.025 * h, outfit === 'reporter' ? '#FEF08A' : pal.shade);
-      pocket.position.set(bx, th * 0.48, fz); torsoPivot.add(pocket);
-    }
-    const belt = toonCyl(tw * 0.96, tw * 0.98, th * 0.11, 14, '#1E293B');
-    belt.scale.set(1, 1, 0.72); belt.position.y = th * 0.14; torsoPivot.add(belt);
+  if (outfit === 'victorian_dress') {
+    // Seamless flared Lathe skirt overlapping cleanly beneath waist sash
+    const skirtGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.132 * h, 0.04 * h),
+      new THREE.Vector2(0.165 * h, -0.04 * h),
+      new THREE.Vector2(0.215 * h, -0.20 * h),
+      new THREE.Vector2(0.0, -0.20 * h),
+    ], 56);
+    skirtGeo.computeVertexNormals();
+    const skirt = new THREE.Mesh(skirtGeo, toonMat(pal.fill));
+    skirt.scale.set(1.0, 1.0, 0.78);
+    skirt.castShadow = true; skirt.receiveShadow = true;
+    addToonOutline(skirt, { thickness: 1.0, creaseAngle: 45 });
+    torsoPivot.add(skirt);
   } else if (outfit === 'navy_captain' || outfit === 'navy_sailor' || outfit === 'general_officer') {
     for (const ex of [-tw * 0.85, tw * 0.85]) {
-      const ep = toonBox(tw * 0.44, th * 0.11, td * 0.6, pal.trim);
-      ep.position.set(ex, th * 0.95, 0); torsoPivot.add(ep);
+      const ep = toonBox(tw * 0.42, th * 0.10, td * 0.56, pal.trim);
+      ep.position.set(ex, th * 0.94, 0); torsoPivot.add(ep);
     }
-    const bib = toonBox(tw * 0.42, th * 0.34, 0.025 * h, '#F8FAFC');
-    bib.position.set(0, th * 0.76, fz); torsoPivot.add(bib);
-    for (const by of [0.38, 0.56]) {
-      const btn = toonCyl(tw * 0.07, tw * 0.07, 0.02 * h, 8, pal.trim);
-      btn.rotation.x = Math.PI / 2; btn.position.set(0, th * by, fz + 0.01 * h); torsoPivot.add(btn);
-    }
-    const belt = toonCyl(tw * 0.96, tw * 0.98, th * 0.12, 14, '#0F172A');
-    belt.scale.set(1, 1, 0.72); belt.position.y = th * 0.16; torsoPivot.add(belt);
-  } else if (outfit === 'scientist') {
-    const lapel = toonBox(tw * 0.44, th * 0.42, 0.025 * h, '#38BDF8');
-    lapel.position.set(0, th * 0.72, fz); torsoPivot.add(lapel);
-    for (const by of [0.30, 0.48, 0.66]) {
-      const b = toonCyl(tw * 0.06, tw * 0.06, 0.02 * h, 8, '#334155');
-      b.rotation.x = Math.PI / 2; b.position.set(-tw * 0.08, th * by, fz + 0.01 * h); torsoPivot.add(b);
-    }
-    const pen = toonBox(0.02 * h, th * 0.16, 0.025 * h, '#EF4444');
-    pen.position.set(tw * 0.34, th * 0.64, fz + 0.01 * h); torsoPivot.add(pen);
-  } else {
-    // Hoodie / Soldier detailed torso
-    const collar = toonCyl(tw * 0.65, tw * 0.80, th * 0.14, 12, pal.shade);
-    collar.scale.set(1, 1, 0.75); collar.position.y = th * 0.94; torsoPivot.add(collar);
-    for (const dx of [-tw * 0.18, tw * 0.18]) {
-      const ds = toonBox(0.018 * h, th * 0.28, 0.02 * h, '#FAF6EB');
-      ds.position.set(dx, th * 0.72, fz + 0.01 * h); torsoPivot.add(ds);
-    }
-    const pkt = toonBox(tw * 0.85, th * 0.25, 0.03 * h, pal.shade);
-    pkt.position.set(0, th * 0.24, fz); torsoPivot.add(pkt);
-    const hem = toonCyl(tw * 0.96, tw * 0.96, th * 0.10, 14, '#1E293B');
-    hem.scale.set(1, 1, 0.72); hem.position.y = th * 0.06; torsoPivot.add(hem);
   }
 }
 
 function build3DLimbPair(upperLen, lowerLen, radius, footSize = 0) {
-  const mat = toonMat('#18181B');
+  const mat = toonMat('#232834');
   const rootPivot = new THREE.Group();
 
-  const upper = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.1, radius * 0.92, upperLen, 10), mat);
+  const upperGeo = new THREE.CylinderGeometry(radius * 1.1, radius * 0.94, upperLen, 32);
+  upperGeo.computeVertexNormals();
+  const upper = new THREE.Mesh(upperGeo, mat);
   upper.position.y = -upperLen * 0.5;
   upper.castShadow = true;
   addToonOutline(upper, { thickness: 0.9, creases: false });
@@ -434,11 +521,13 @@ function build3DLimbPair(upperLen, lowerLen, radius, footSize = 0) {
 
   const joint = new THREE.Group();
   joint.position.y = -upperLen;
-  const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.05, 8, 8), mat);
+  const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.04, 24, 18), mat);
   joint.add(kneeCap);
   rootPivot.add(joint);
 
-  const lower = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.92, radius * 0.78, lowerLen, 10), mat);
+  const lowerGeo = new THREE.CylinderGeometry(radius * 0.94, radius * 0.82, lowerLen, 32);
+  lowerGeo.computeVertexNormals();
+  const lower = new THREE.Mesh(lowerGeo, mat);
   lower.position.y = -lowerLen * 0.5;
   lower.castShadow = true;
   addToonOutline(lower, { thickness: 0.9, creases: false });
@@ -447,13 +536,20 @@ function build3DLimbPair(upperLen, lowerLen, radius, footSize = 0) {
   const tip = new THREE.Group();
   tip.position.y = -lowerLen;
   if (footSize > 0) {
-    const boot = toonBox(footSize * 0.72, footSize * 0.45, footSize * 1.45, '#18181B');
+    const boot = toonBox(footSize * 0.72, footSize * 0.45, footSize * 1.45, '#232834');
     boot.position.set(0, footSize * 0.16, footSize * 0.35);
     tip.add(boot);
   } else {
-    const fist = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.35, 10, 8), mat);
-    addToonOutline(fist, { thickness: 0.85, creases: false });
-    tip.add(fist);
+    // Sculpted rounded toon hand mitten palm + thumb nub cleanly seating props
+    const palmGeo = new THREE.SphereGeometry(radius * 1.65, 32, 24);
+    palmGeo.computeVertexNormals();
+    const palm = new THREE.Mesh(palmGeo, toonMat('#FAF6EB'));
+    palm.scale.set(1.05, 1.15, 0.82);
+    addToonOutline(palm, { thickness: 0.85, creases: false });
+    const thumb = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.78, 20, 16), toonMat('#FAF6EB'));
+    thumb.position.set(radius * 0.85, radius * 0.45, radius * 0.45);
+    addToonOutline(thumb, { thickness: 0.75, creases: false });
+    tip.add(palm, thumb);
   }
   joint.add(tip);
 
@@ -505,16 +601,22 @@ export function createCharacter3DNode(spec, mood) {
 
   const outfit = spec.outfit || 'hoodie';
   const basePal = OUTFIT_PALETTES[outfit] || OUTFIT_PALETTES.hoodie;
-  const pal = spec.color ? { ...basePal, fill: spec.color } : basePal;
+  const pal = {
+    fill: spec.palette?.coat || spec.color || basePal.fill,
+    shade: spec.palette?.vest || basePal.shade,
+    trim: spec.palette?.shirt || spec.palette?.trim || basePal.trim,
+  };
 
+  const bodyGeo = new THREE.CylinderGeometry(0.145 * h, 0.135 * h, torsoH, 64, 1, false, Math.PI, Math.PI * 2);
+  bodyGeo.computeVertexNormals();
   const bodyMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.145 * h, 0.135 * h, torsoH, 16),
-    toonMat(pal.fill)
+    bodyGeo,
+    toonMat('#FFFFFF', makeTorsoOutfitTex(outfit, pal))
   );
   bodyMesh.scale.set(1.0, 1.0, 0.72);
   bodyMesh.position.y = torsoH * 0.5;
   bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
-  addToonOutline(bodyMesh, { thickness: 1.05, creaseAngle: 36 });
+  addToonOutline(bodyMesh, { thickness: 1.05, creaseAngle: 45 });
   torsoPivot.add(bodyMesh);
 
   addOutfitDetails3D(torsoPivot, outfit, pal, h);
@@ -552,7 +654,7 @@ export function createCharacter3DNode(spec, mood) {
   headPivot.position.y = torsoH + 0.015 * h;
   torsoPivot.add(headPivot);
 
-  const neck = toonCyl(limbRad, limbRad * 1.1, 0.045 * h, 8, '#18181B');
+  const neck = toonCyl(limbRad, limbRad * 1.1, 0.045 * h, 48, '#232834');
   neck.position.y = 0.015 * h;
   headPivot.add(neck);
 
@@ -560,16 +662,10 @@ export function createCharacter3DNode(spec, mood) {
   headCenter.position.y = 0.03 * h + headR * 0.94;
   headPivot.add(headCenter);
 
-  const headSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(headR, 24, 18),
-    toonMat('#FAF6EB')
-  );
+  const headSphere = toonSphere(headR, '#FAF6EB', null, true, 64, 48);
   headSphere.scale.set(1.06, 0.96, 0.98);
-  headSphere.castShadow = true; headSphere.receiveShadow = true;
-  addToonOutline(headSphere, { thickness: 1.15, creases: false });
   headCenter.add(headSphere);
 
-  // Curved face decal mapped cleanly over the +Z front hemisphere
   const faceCanvas = document.createElement('canvas');
   faceCanvas.width = 256; faceCanvas.height = 256;
   const fctx = faceCanvas.getContext('2d');
@@ -577,7 +673,7 @@ export function createCharacter3DNode(spec, mood) {
   const faceTex = new THREE.CanvasTexture(faceCanvas);
   faceTex.colorSpace = THREE.SRGBColorSpace;
   const faceCapGeo = new THREE.SphereGeometry(
-    headR * 1.018, 22, 16,
+    headR * 1.016, 48, 36,
     Math.PI * 0.5 - 0.85, 1.70,
     0.58, 1.88
   );
@@ -595,18 +691,34 @@ export function createCharacter3DNode(spec, mood) {
   headCenter.add(faceCap);
 
   // Optional 3D fuming rage steam puffs above ears
-  const steamL = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05 * h, 1), toonMat('#FAF6EB'));
-  const steamR = steamL.clone();
-  addToonOutline(steamL, { thickness: 0.8, creases: false });
-  addToonOutline(steamR, { thickness: 0.8, creases: false });
+  const steamL = toonSphere(0.05 * h, '#FAF6EB', null, true, 32, 24);
+  const steamR = toonSphere(0.05 * h, '#FAF6EB', null, true, 32, 24);
   steamL.position.set(-headR * 1.25, headR * 0.3, 0);
   steamR.position.set(headR * 1.25, headR * 0.3, 0);
   steamL.visible = steamR.visible = false;
   headCenter.add(steamL, steamR);
 
-  if (spec.hat && spec.hat !== 'none') {
-    const hat3d = buildHat3D(spec.hat, headR);
-    hat3d.scale.set(1.04, 1.0, 1.02);
+  const hasSolidHat = !!(spec.hat && spec.hat !== 'none');
+  if (spec.hair && spec.hair !== 'none') {
+    const hCol = spec.hair_color || '#4A3222';
+    if (!hasSolidHat) {
+      const capGeo = new THREE.SphereGeometry(headR * 1.025, 48, 32, 0, Math.PI * 2, 0, Math.PI * 0.36);
+      capGeo.computeVertexNormals();
+      const hairCap = new THREE.Mesh(capGeo, toonMat(hCol));
+      hairCap.scale.set(1.06, 0.96, 0.98);
+      addToonOutline(hairCap, { thickness: 0.9, creases: false });
+      headCenter.add(hairCap);
+    }
+    if (spec.hair === 'bun') {
+      const bun = toonSphere(headR * 0.32, hCol, null, true, 48, 36);
+      bun.position.set(0, headR * 0.06, -headR * 1.02);
+      headCenter.add(bun);
+    }
+  }
+  if (hasSolidHat) {
+    const defHatCol = spec.hat_color || ((['victorian_hat', 'bonnet'].includes(spec.hat) && spec.palette?.coat) ? spec.palette.coat : null);
+    const hat3d = buildHat3D(spec.hat, headR, defHatCol);
+    hat3d.scale.set(1.08, 1.0, 1.06);
     headCenter.add(hat3d);
   }
 

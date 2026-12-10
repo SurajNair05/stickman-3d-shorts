@@ -34,7 +34,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   W, H, clamp, lerp, ease, hashRand,
   MOODS, ACT_PROFILES, inferAct, createSkyDome, GradeAndDofPass,
-  toonMat, mountOnSurface, updateWaterShaders, makeSoftGlowSprite,
+  toonMat, matteMat, mountOnSurface, updateWaterShaders, makeSoftGlowSprite,
 } from './toon_core.mjs';
 import { buildProp, updatePropAnimations } from './assets3d.mjs';
 import { buildEnvironment } from './environments3d.mjs';
@@ -98,13 +98,14 @@ function createParticleEmitter(spec) {
   const kind = spec.kind || 'wood_chips';
   const count = spec.count || 20;
   const origin = spec.pos || [0, 0, 0];
-  const color = kind === 'wood_chips' ? '#EAB364' : kind === 'sparks' ? '#FDE047' : kind === 'dust_puffs' ? '#E2E8F0' : '#6B4E37';
-  const mat = (kind === 'sparks' || kind === 'dust_puffs')
-    ? new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 })
+  const color = kind === 'wood_chips' ? '#EAB364' : kind === 'sparks' ? '#FDE047' : kind === 'flash' ? '#E0F2FE' : kind === 'dust_puffs' ? '#E2E8F0' : '#6B4E37';
+  const mat = (kind === 'sparks' || kind === 'dust_puffs' || kind === 'flash')
+    ? new THREE.MeshBasicMaterial({ color, transparent: true, opacity: kind === 'flash' ? 0.95 : kind === 'dust_puffs' ? 0.42 : 0.85, depthWrite: false })
     : toonMat(color);
   const geo = kind === 'wood_chips' ? new THREE.BoxGeometry(0.24, 0.09, 0.11)
-    : kind === 'sparks' ? new THREE.SphereGeometry(0.06, 6, 6)
-    : kind === 'dust_puffs' ? new THREE.DodecahedronGeometry(0.18, 0)
+    : kind === 'sparks' ? new THREE.SphereGeometry(0.06, 16, 12)
+    : kind === 'flash' ? new THREE.SphereGeometry(0.16, 20, 16)
+    : kind === 'dust_puffs' ? new THREE.SphereGeometry(0.13, 18, 14)
     : new THREE.DodecahedronGeometry(0.13, 0);
 
   const items = [];
@@ -164,16 +165,16 @@ async function buildShotScene(shot) {
   const hemi = new THREE.HemisphereLight(
     mood.hemiSky,
     mood.hemiGround,
-    mood.hemiInt * (isSilhouette ? 0.06 : act.hemiMul)
+    mood.hemiInt * (isSilhouette ? 0.22 : act.hemiMul)
   );
   scene.add(hemi);
 
-  const ambLift = new THREE.AmbientLight('#FFFFFF', isSilhouette ? 0.02 : 0.28);
+  const ambLift = new THREE.AmbientLight('#FFFFFF', isSilhouette ? 0.18 : 0.36);
   scene.add(ambLift);
 
   const sun = new THREE.DirectionalLight(
     mood.sunColor,
-    mood.sunInt * (isSilhouette ? 0.04 : act.keyMul)
+    mood.sunInt * (isSilhouette ? 0.18 : act.keyMul)
   );
   const sunPos = shot.light_sweep?.from || mood.sunPos;
   sun.position.set(sunPos[0], sunPos[1], sunPos[2]);
@@ -190,24 +191,35 @@ async function buildShotScene(shot) {
 
   const frontFill = new THREE.DirectionalLight(
     '#E2E8F0',
-    isSilhouette ? 0.01 : act.fillMul
+    isSilhouette ? 0.16 : act.fillMul
   );
   frontFill.position.set(4, 10, 18);
   scene.add(frontFill);
 
-  // Act Spotlight / Dramatic Silhouette Backdrop Contrast
+  // Act Spotlight / Dramatic Silhouette Rim & Protagonist Focal Lighting
   let actSpot = null;
+  const manifest = STORYBOARD?.characters_manifest || {};
+  const protoChar = (shot.characters || []).find((c) => c.role === 'protagonist' || c.silhouette === false || manifest[c.id]?.role === 'protagonist');
+  const heroTarget = protoChar?.pos || shot.characters?.[0]?.pos || shot.props?.[0]?.pos || [0, 1.4, 0];
+
   if (isSilhouette) {
-    const heroTarget = shot.characters?.[0]?.pos || shot.props?.[0]?.pos || [0, 1.4, 0];
-    const backdropGlow = makeSoftGlowSprite('#FF9B3D', 0.95);
+    const backdropGlow = makeSoftGlowSprite('#FF9B3D', 0.92);
     backdropGlow.scale.set(18, 12, 1);
     backdropGlow.position.set(heroTarget[0], 3.4, heroTarget[2] - 7.0);
     scene.add(backdropGlow);
-    const rimLight = new THREE.DirectionalLight('#FFBA70', 2.6);
-    rimLight.position.set(heroTarget[0], 3.5, heroTarget[2] - 10.0);
-    scene.add(rimLight);
+    const rimBack = new THREE.DirectionalLight('#FFBA70', 1.75);
+    rimBack.position.set(heroTarget[0], 3.6, heroTarget[2] - 10.0);
+    scene.add(rimBack);
+    const rimSide = new THREE.DirectionalLight('#38BDF8', 0.85);
+    rimSide.position.set(heroTarget[0] - 8.5, 4.0, heroTarget[2] - 4.0);
+    scene.add(rimSide);
+    if (protoChar) {
+      actSpot = new THREE.SpotLight('#FFF3D6', 1.45, 22, Math.PI / 6, 0.50, 1.0);
+      actSpot.position.set(heroTarget[0] + 1.5, 6.2, heroTarget[2] + 4.5);
+      actSpot.target.position.set(heroTarget[0], heroTarget[1] + 1.25, heroTarget[2]);
+      scene.add(actSpot, actSpot.target);
+    }
   } else if (act.spotInt > 0.2) {
-    const heroTarget = shot.characters?.[0]?.pos || shot.props?.[0]?.pos || [0, 1.4, 0];
     actSpot = new THREE.SpotLight(
       actKey === 'climax' ? '#E0F2FE' : '#FFE4A0',
       act.spotInt,
@@ -246,12 +258,16 @@ async function buildShotScene(shot) {
 
   const chars = [];
   for (const ch of (shot.characters || [])) {
-    const node = createCharacter3DNode(ch, mood);
-    if (isSilhouette) {
+    const locked = (ch.id && manifest[ch.id]) ? manifest[ch.id] : {};
+    const resolvedCh = { ...locked, ...ch };
+    const node = createCharacter3DNode(resolvedCh, mood);
+    const charSil = (resolvedCh.silhouette === true) || (isSilhouette && resolvedCh.role !== 'protagonist' && resolvedCh.silhouette !== false);
+    if (charSil) {
       node.traverse((obj) => {
         if (obj.isMesh && !obj.userData.isOutline && !obj.userData.isContactShadow) {
+          if (obj.material?.isMeshBasicMaterial) return; // keep bright held camera flash pops visible
           if (obj.material?.map === node.userData.faceTex) obj.visible = false;
-          else if (obj.material?.color) obj.material = toonMat('#111827');
+          else if (obj.material?.color) obj.material = matteMat('#192233');
         }
       });
     }

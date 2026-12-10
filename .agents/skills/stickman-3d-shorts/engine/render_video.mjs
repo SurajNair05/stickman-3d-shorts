@@ -112,13 +112,21 @@ async function main() {
   const captionsData = args.captions ? JSON.parse(fs.readFileSync(args.captions, 'utf-8')) : { captions: [] };
   const captions = captionsData.captions || storyboard.captions || [];
 
-  // Always enforce zero banned non-diegetic HUD/crutch overlays
+  // Always enforce zero banned non-diegetic HUD/crutch overlays & removed generic metaphor templates
   const BANNED_FX = new Set(['badge_tag', 'top_banner', 'hud_banner', 'hud_pill', 'text_pill', 'stamp_overlay', 'speed_lines', 'shockwave_shatter']);
+  const BANNED_PROPS = new Set(['balance_scale', 'gear_cluster', 'domino_row', 'lever_fulcrum', 'signal_wave_display']);
   for (const s of (storyboard.shots || [])) {
     for (const fx of (s.fx || [])) {
       const k = String(typeof fx === 'string' ? fx : (fx.kind || '')).toLowerCase();
       if (BANNED_FX.has(k)) {
         console.error(`PRE-RENDER QA REJECTED: Banned non-diegetic fx '${k}' in ${s.id || '?'}.`);
+        process.exit(1);
+      }
+    }
+    for (const pr of (s.props || [])) {
+      const pk = String(pr.kind || '').toLowerCase();
+      if (BANNED_PROPS.has(pk)) {
+        console.error(`PRE-RENDER QA REJECTED: Banned generic metaphor prop '${pk}' in ${s.id || '?'}. Build a bespoke 'analogy_object' or domain prop matching the script.`);
         process.exit(1);
       }
     }

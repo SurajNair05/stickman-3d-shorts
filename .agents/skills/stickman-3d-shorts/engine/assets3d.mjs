@@ -12,6 +12,7 @@ import {
   addToonOutline,
   toonBox,
   toonCyl,
+  toonSphere,
   makeGroundContactShadow,
   makeSoftGlowSprite,
   buildFoliageCluster,
@@ -107,14 +108,14 @@ export function buildStylizedTree(foliageCol = '#3CA368', bare = false) {
     const t = i / 10;
     pts.push(new THREE.Vector2(lerp(0.58, 0.22, t) + Math.pow(1 - t, 3) * 0.28, t * 4.4));
   }
-  const trunk = new THREE.Mesh(new THREE.LatheGeometry(pts, 12), toonMat('#75533A', barkTex));
+  const trunk = new THREE.Mesh(new THREE.LatheGeometry(pts, 48), toonMat('#75533A', barkTex));
   trunk.castShadow = true; trunk.receiveShadow = true;
   addToonOutline(trunk, { thickness: 1.0, creaseAngle: 35 });
   g.add(trunk);
   if (bare) {
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2 + 0.4;
-      const br = toonCyl(0.06, 0.16, 1.25, 7, '#6B4C35', barkTex);
+      const br = toonCyl(0.06, 0.16, 1.25, 24, '#6B4C35', barkTex);
       br.position.set(Math.cos(a) * 0.34, 4.3, Math.sin(a) * 0.34);
       br.rotation.z = -Math.cos(a) * 0.72; br.rotation.x = Math.sin(a) * 0.72;
       g.add(br);
@@ -136,7 +137,7 @@ export function buildPalmTree(p) {
   const segs = 6;
   for (let i = 0; i < segs; i++) {
     const t0 = i / segs;
-    const cyl = toonCyl(lerp(0.24, 0.13, t0), lerp(0.28, 0.16, t0), 0.72, 9, '#9C6B43', barkTex);
+    const cyl = toonCyl(lerp(0.24, 0.13, t0), lerp(0.28, 0.16, t0), 0.72, 32, '#9C6B43', barkTex);
     cyl.position.set(Math.sin(t0 * 1.1) * 0.35, 0.35 + i * 0.62, 0);
     cyl.rotation.z = -Math.cos(t0 * 0.9) * 0.12;
     g.add(cyl);
@@ -163,9 +164,8 @@ export function buildPalmTree(p) {
     g.add(fg);
   }
   for (const [cx, cz] of [[0.14, 0.12], [-0.12, -0.14]]) {
-    const nut = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), toonMat('#4D321C'));
+    const nut = toonSphere(0.14, '#4D321C', null, true, 32, 24);
     nut.position.set(topX + cx, topY - 0.18, cz);
-    addToonOutline(nut, { thickness: 0.85, creases: false });
     g.add(nut);
   }
   return g;
@@ -174,7 +174,7 @@ export function buildPalmTree(p) {
 export function buildIslandDome(p) {
   const g = new THREE.Group();
   const r = p.radius || 2.8;
-  const sand = toonCyl(r * 0.94, r * 1.16, 0.44, 18, '#E5C78E', makePainterlyTex('islsnd', '#E5C78E', '#C4A060', 'noise', 2));
+  const sand = toonCyl(r * 0.94, r * 1.16, 0.44, 56, '#E5C78E', makePainterlyTex('islsnd', '#E5C78E', '#C4A060', 'noise', 2));
   sand.position.y = 0.22; g.add(sand);
   const hill = buildFoliageCluster({ baseColor: '#2E8B57', highlightColor: '#52B788', shadeColor: '#1B5E3A', radius: r * 0.65, seed: 11 });
   hill.scale.set(1.1, 0.65, 1.0); hill.position.y = 0.72; g.add(hill);
@@ -200,7 +200,7 @@ export function buildTrafficLight(activeState = 'red') {
     visor.position.set(0, st.y + 0.22, 0.42);
     g.add(visor);
     const lamp = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.19, 0.19, 0.12, 16),
+      new THREE.CylinderGeometry(0.19, 0.19, 0.12, 48),
       isLit ? new THREE.MeshBasicMaterial({ color: st.on }) : toonMat(st.off)
     );
     lamp.rotation.x = Math.PI / 2;
@@ -248,11 +248,10 @@ export function buildCartoonCar(p) {
 
   // Genuine 3D Driver Head + Torso physically seated INSIDE cabin
   if (p.driver_expr) {
-    const drvBody = toonCyl(0.18, 0.20, 0.36, 10, p.driver_color || '#1E293B');
+    const drvBody = toonCyl(0.18, 0.20, 0.36, 48, p.driver_color || '#2A3342');
     drvBody.position.set(-0.20, 1.08, 0); g.add(drvBody);
-    const drvHead = new THREE.Mesh(new THREE.SphereGeometry(0.20, 14, 12), toonMat('#FAF6EB'));
+    const drvHead = toonSphere(0.20, '#FAF6EB', null, true, 48, 36);
     drvHead.position.set(-0.18, 1.36, 0);
-    addToonOutline(drvHead, { thickness: 0.9, creases: false });
     g.add(drvHead);
   }
 
@@ -278,9 +277,9 @@ export function buildCartoonCar(p) {
     for (const wz of [-0.74, 0.74]) {
       const wg = new THREE.Group();
       wg.position.set(wx, 0.34, wz);
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 14), wheelMat);
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 48), wheelMat);
       w.rotation.x = Math.PI / 2; addToonOutline(w, { thickness: 1.0 });
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.24, 10), hubMat);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.24, 32), hubMat);
       hub.rotation.x = Math.PI / 2;
       const spoke = toonBox(0.24, 0.05, 0.26, '#475569', null, false);
       wg.add(w, hub, spoke);
@@ -291,7 +290,7 @@ export function buildCartoonCar(p) {
   g.userData.wheels = wheelNodes;
 
   for (const hz of [-0.46, 0.46]) {
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), new THREE.MeshBasicMaterial({ color: '#FEF08A' }));
+    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 32, 24), new THREE.MeshBasicMaterial({ color: '#FEF08A' }));
     hl.position.set(1.62, 0.66, hz); g.add(hl);
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.16, 0.24), new THREE.MeshBasicMaterial({ color: '#EF4444' }));
     tl.position.set(-1.62, 0.72, hz); g.add(tl);
@@ -340,7 +339,7 @@ export function buildWarship3D(p) {
     wl.position.set(-0.3, 0.16, 0); g.add(wl);
     for (const px of [-2.4, -1.1, 0.2, 1.5]) {
       for (const pz of [-1.08, 1.08]) {
-        const ph = toonCyl(0.11, 0.11, 0.08, 10, '#E2E8F0');
+        const ph = toonCyl(0.11, 0.11, 0.08, 32, '#E2E8F0');
         ph.rotation.x = Math.PI / 2; ph.position.set(px, 0.95, pz); g.add(ph);
       }
     }
@@ -350,15 +349,15 @@ export function buildWarship3D(p) {
   deck.position.set(-0.4, 1.48, 0); g.add(deck);
   const bridge = toonBox(2.2, 1.45, 1.45, hullCol, hullTex, true);
   bridge.position.set(-0.6, 2.25, 0); g.add(bridge);
-  const funnel = toonCyl(0.32, 0.36, 1.4, 12, '#334155');
+  const funnel = toonCyl(0.32, 0.36, 1.4, 48, '#334155');
   funnel.position.set(-1.95, 2.4, 0); g.add(funnel);
-  const mast = toonCyl(0.06, 0.09, 2.8, 8, '#1E293B');
+  const mast = toonCyl(0.06, 0.09, 2.8, 24, '#1E293B');
   mast.position.set(-0.3, 3.8, 0); g.add(mast);
 
   for (const tx of [2.1, -3.2]) {
     const tur = toonBox(0.85, 0.55, 0.85, hullCol, null, true);
     tur.position.set(tx, 1.78, 0); g.add(tur);
-    const bar = toonCyl(0.08, 0.11, 1.35, 8, '#1E293B');
+    const bar = toonCyl(0.08, 0.11, 1.35, 24, '#1E293B');
     bar.rotation.z = tx > 0 ? -Math.PI / 2 + 0.12 : Math.PI / 2 - 0.12;
     bar.position.set(tx + (tx > 0 ? 0.72 : -0.72), 1.86, 0);
     g.add(bar);
@@ -398,7 +397,7 @@ export function buildPlane3D(p) {
   const col = p.color || '#6B7280';
   const fuse = toonBox(2.9, 0.58, 0.58, col, null, true);
   g.add(fuse);
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 10), toonMat('#334155'));
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 48), toonMat('#334155'));
   nose.rotation.z = -Math.PI / 2; nose.position.set(1.85, 0, 0);
   addToonOutline(nose, { thickness: 0.95 }); g.add(nose);
   const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.34, 0.44), glassMat('#BAE6FD', 0.48));
@@ -411,7 +410,7 @@ export function buildPlane3D(p) {
   vFin.position.set(-1.35, 0.45, 0); g.add(vFin);
   const redMat = toonMat('#DC2626');
   for (const wz of [-1.45, 1.45]) {
-    const r = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.13, 14), redMat);
+    const r = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.13, 48), redMat);
     r.position.set(0.35, -0.04, wz); g.add(r);
   }
   const propG = new THREE.Group();
@@ -431,13 +430,14 @@ export function buildPlane3D(p) {
 
 export function buildClockDialMesh(radius = 0.45, color = '#FAF6EB', rimColor = '#D97706', minAng = -1.1, hourAng = 0.8) {
   const cg = new THREE.Group();
-  const rim = toonCyl(radius * 1.12, radius * 1.12, 0.14, 18, rimColor);
+  const rim = toonCyl(radius * 1.12, radius * 1.12, 0.14, 64, rimColor);
   rim.rotation.x = Math.PI / 2; cg.add(rim);
-  const face = toonCyl(radius * 0.96, radius * 0.96, 0.16, 18, color, null, false);
+  const face = toonCyl(radius * 0.96, radius * 0.96, 0.16, 64, color, null, false);
   face.rotation.x = Math.PI / 2; cg.add(face);
-  for (let i = 0; i < 4; i++) {
-    const ta = (i / 4) * Math.PI * 2;
-    const tk = toonBox(radius * 0.08, radius * 0.18, 0.03, '#334155', null, false);
+  for (let i = 0; i < 12; i++) {
+    const ta = (i / 12) * Math.PI * 2;
+    const major = i % 3 === 0;
+    const tk = toonBox(radius * (major ? 0.08 : 0.04), radius * (major ? 0.18 : 0.10), 0.03, '#334155', null, false);
     tk.position.set(Math.sin(ta) * radius * 0.78, Math.cos(ta) * radius * 0.78, 0.09);
     tk.rotation.z = -ta; cg.add(tk);
   }
@@ -448,7 +448,7 @@ export function buildClockDialMesh(radius = 0.45, color = '#FAF6EB', rimColor = 
   const mPivot = new THREE.Group(); mPivot.rotation.z = minAng;
   const mHand = toonBox(radius * 0.06, radius * 0.72, 0.04, '#141414', null, false);
   mHand.position.y = radius * 0.34; mPivot.add(mHand);
-  const pin = toonCyl(radius * 0.08, radius * 0.08, 0.06, 8, '#B45309', null, false);
+  const pin = toonCyl(radius * 0.08, radius * 0.08, 0.06, 32, '#B45309', null, false);
   pin.rotation.x = Math.PI / 2; pin.position.z = 0.02;
   handG.add(hPivot, mPivot, pin);
   cg.add(handG);
@@ -460,11 +460,13 @@ export function buildClockDialMesh(radius = 0.45, color = '#FAF6EB', rimColor = 
 export function buildPocketWatch3D(p) {
   const g = new THREE.Group();
   const r = p.radius || 0.78;
-  const casing = toonCyl(r, r, 0.28, 20, '#EAB308');
+  const casing = toonCyl(r, r, 0.28, 64, '#EAB308');
   casing.rotation.x = Math.PI / 2; g.add(casing);
-  const bow = new THREE.Mesh(new THREE.TorusGeometry(r * 0.26, 0.06, 8, 12), toonMat('#CA8A04'));
+  const bowGeo = new THREE.TorusGeometry(r * 0.26, 0.06, 24, 48);
+  bowGeo.computeVertexNormals();
+  const bow = new THREE.Mesh(bowGeo, toonMat('#CA8A04'));
   bow.position.y = r + r * 0.28; addToonOutline(bow, { thickness: 0.9 }); g.add(bow);
-  const winder = toonCyl(r * 0.14, r * 0.14, 0.22, 10, '#B45309');
+  const winder = toonCyl(r * 0.14, r * 0.14, 0.22, 48, '#B45309');
   winder.position.y = r + 0.06; g.add(winder);
   const dial = buildClockDialMesh(r * 0.85, '#FAF6EB', '#CA8A04');
   dial.position.z = 0.08; g.add(dial);
@@ -497,22 +499,22 @@ function buildSkeleton3D(p) {
   }
   const spine = toonCyl(0.05, 0.06, 0.72, 8, boneCol); spine.position.y = 1.38; g.add(spine);
   for (let i = 0; i < 4; i++) {
-    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.18 - i * 0.015, 0.025, 6, 12), toonMat(boneCol));
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(0.18 - i * 0.015, 0.025, 12, 32), toonMat(boneCol));
     rib.rotation.x = Math.PI / 2; rib.scale.set(1.2, 0.7, 1); rib.position.y = 1.62 - i * 0.11;
     addToonOutline(rib, { thickness: 0.75, creases: false }); g.add(rib);
   }
   const pelvis = toonBox(0.32, 0.14, 0.18, boneCol); pelvis.position.y = 1.02; g.add(pelvis);
   for (const lx of [-0.11, 0.11]) {
-    const leg = toonCyl(0.035, 0.03, 0.96, 8, boneCol); leg.position.set(lx, 0.50, 0); g.add(leg);
+    const leg = toonCyl(0.035, 0.03, 0.96, 20, boneCol); leg.position.set(lx, 0.50, 0); g.add(leg);
   }
   for (const ax of [-0.24, 0.24]) {
-    const arm = toonCyl(0.03, 0.028, 0.68, 8, boneCol); arm.position.set(ax, 1.38, 0); arm.rotation.z = ax > 0 ? 0.18 : -0.18; g.add(arm);
+    const arm = toonCyl(0.03, 0.028, 0.68, 20, boneCol); arm.position.set(ax, 1.38, 0); arm.rotation.z = ax > 0 ? 0.18 : -0.18; g.add(arm);
   }
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), toonMat(boneCol));
-  skull.position.y = 1.94; addToonOutline(skull, { thickness: 0.95, creases: false }); g.add(skull);
+  const skull = toonSphere(0.19, boneCol, null, true, 48, 36);
+  skull.position.y = 1.94; g.add(skull);
   const jaw = toonBox(0.18, 0.11, 0.16, boneCol); jaw.position.set(0, 1.79, 0.06); g.add(jaw);
   for (const ex of [-0.07, 0.07]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), toonMat('#141414', null));
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 24, 18), toonMat('#141414', null));
     eye.position.set(ex, 1.95, 0.16); g.add(eye);
   }
   g.add(makeGroundContactShadow(0.55, 0.40, 0.68));
@@ -522,12 +524,12 @@ function buildSkeleton3D(p) {
 function buildBonePile3D() {
   const g = new THREE.Group();
   for (const [bx, bz, ry] of [[-0.25, 0.1, 0.4], [0.22, -0.05, -0.5], [0.0, 0.18, 1.3]]) {
-    const bone = toonCyl(0.04, 0.04, 0.68, 8, '#E4DEC9');
+    const bone = toonCyl(0.04, 0.04, 0.68, 20, '#E4DEC9');
     bone.rotation.z = Math.PI / 2; bone.rotation.y = ry; bone.position.set(bx, 0.05, bz);
     g.add(bone);
   }
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 12), toonMat('#E4DEC9'));
-  skull.position.set(0.14, 0.18, 0.0); addToonOutline(skull, { thickness: 0.95, creases: false }); g.add(skull);
+  const skull = toonSphere(0.18, '#E4DEC9', null, true, 48, 36);
+  skull.position.set(0.14, 0.18, 0.0); g.add(skull);
   g.add(makeGroundContactShadow(0.6, 0.45, 0.65));
   return g;
 }
@@ -546,39 +548,106 @@ export function buildTapedBox(w, h, d, col = '#C69766', label = null) {
 }
 
 // ---------- Diegetic In-World Storytelling Props (Replaces ALL Floating HUD Banners!) ----------
+function stampInkBoxTex(width, height, bgHex, borderHex, headerLines, stampText, stampColor = '#DC2626') {
+  const c = document.createElement('canvas');
+  c.width = width; c.height = height;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bgHex; ctx.fillRect(0, 0, width, height);
+  if (borderHex) { ctx.strokeStyle = borderHex; ctx.lineWidth = 10; ctx.strokeRect(8, 8, width - 16, height - 16); }
+
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  (headerLines || []).forEach((ln, idx) => {
+    const t = typeof ln === 'string' ? ln : (ln.text || '');
+    const col = ln.color || '#141414';
+    const size = ln.size || (idx === 0 ? 32 : 24);
+    const yPos = ln.y ?? (76 + idx * 54);
+    ctx.font = `900 ${size}px "Montserrat Black", "Segoe UI Black", sans-serif`;
+    ctx.fillStyle = col;
+    ctx.fillText(t, width * 0.5, yPos, width - 48);
+  });
+
+  // Clean horizontal ledger ruled lines for authenticity
+  ctx.fillStyle = '#CBD5E1';
+  for (let ry = 175; ry < height - 140; ry += 32) ctx.fillRect(36, ry, width - 72, 4);
+
+  if (stampText) {
+    ctx.save();
+    ctx.translate(width * 0.50, height * 0.68);
+    ctx.rotate(-0.14);
+    ctx.strokeStyle = stampColor;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(-142, -46, 284, 92);
+    ctx.font = `900 40px "Montserrat Black", "Segoe UI Black", sans-serif`;
+    ctx.fillStyle = stampColor;
+    ctx.fillText(stampText, 0, 2, 260);
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function buildDiegeticProp(kind, p) {
   const g = new THREE.Group();
+  const buildLines = (linesArg, textArg, defaultSize = 44) => {
+    if (Array.isArray(linesArg) && linesArg.length > 0) return linesArg;
+    if (typeof textArg === 'string' && textArg.trim().length > 0) return [{ text: textArg.trim(), size: defaultSize }];
+    return [];
+  };
+
   if (kind === 'wall_sign' || kind === 'plaque') {
     const w = p.width || 2.8, h = p.height || 1.05;
     const frame = toonBox(w + 0.18, h + 0.18, 0.14, p.frame_color || '#78350F', null, true);
-    const tex = makeLabelCanvasTex(512, 224, p.bg_color || '#FEF3C7', p.border_color || '#92400E', p.lines || [{ text: p.text || 'SIGN', size: 48 }], 'sign');
-    const board = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), toonMat('#FFFFFF', tex));
+    const preLines = buildLines(p.pre_lines, p.pre_text, 48);
+    const postLines = buildLines(p.post_lines || p.lines, p.post_text || p.text || p.label, 48);
+    const hasSwap = (p.change_at !== undefined || p.sync_at !== undefined) && preLines.length > 0 && postLines.length > 0;
+    const preTex = makeLabelCanvasTex(512, 224, p.bg_color || '#FEF3C7', p.border_color || '#92400E', hasSwap ? preLines : postLines, 'sign');
+    const postTex = hasSwap ? makeLabelCanvasTex(512, 224, p.bg_color || '#FEF3C7', p.border_color || '#92400E', postLines, 'sign') : null;
+    const boardMat = toonMat('#FFFFFF', preTex);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), boardMat);
     board.position.z = 0.07; g.add(frame, board);
+    if (hasSwap) g.userData.stateSwap = { mat: boardMat, postTex, swapAt: p.change_at ?? p.sync_at };
   } else if (kind === 'newspaper') {
-    const tex = makeLabelCanvasTex(384, 480, '#F5F2EB', '#1E293B', p.lines || [{ text: p.masthead || 'THE TIMES', size: 34 }, { text: p.text || 'BREAKING NEWS', size: 40, color: '#991B1B' }], 'newspaper');
+    const lines = buildLines(p.lines, p.text, 38);
+    if (p.masthead && (!p.lines || p.lines.length === 0)) lines.unshift({ text: p.masthead, size: 32, y: 54 });
+    const tex = makeLabelCanvasTex(384, 480, '#F5F2EB', '#1E293B', lines, 'newspaper');
     const paper = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.15, 0.04), toonMat('#FFFFFF', tex));
     paper.rotation.x = -0.35; paper.position.y = 0.52;
     addToonOutline(paper, { thickness: 0.9 }); g.add(paper);
   } else if (kind === 'stamped_document') {
-    const tex = makeLabelCanvasTex(384, 512, '#FAF6EB', '#475569', p.lines || [{ text: 'CASE REPORT', size: 32, y: 80 }, { text: p.text || 'VERIFIED', size: 46, color: '#DC2626', y: 260 }], 'sign');
-    const sheet = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.03, 1.4), toonMat('#FFFFFF', tex));
+    const headerLines = buildLines(p.pre_lines || p.lines, p.pre_text || p.header || '', 30);
+    const stampLabel = (p.post_text || p.stamp_text || p.text || '').trim();
+    const hasTimedStamp = p.stamp_at !== undefined;
+    const preTex = stampInkBoxTex(384, 512, '#FAF6EB', '#475569', headerLines, hasTimedStamp ? '' : stampLabel, p.stamp_color || '#DC2626');
+    const postTex = stampInkBoxTex(384, 512, '#FAF6EB', '#475569', headerLines, stampLabel, p.stamp_color || '#DC2626');
+    const sheetMat = toonMat('#FFFFFF', preTex);
+    const sheet = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.03, 1.4), sheetMat);
     sheet.position.y = 0.02; addToonOutline(sheet, { thickness: 0.85 }); g.add(sheet);
     const stampMesh = new THREE.Group();
-    const handle = toonCyl(0.08, 0.10, 0.28, 10, '#78350F'); handle.position.y = 0.20;
-    const pad = toonBox(0.45, 0.08, 0.24, '#DC2626'); pad.position.y = 0.04;
+    const handle = toonCyl(0.08, 0.10, 0.28, 32, '#78350F'); handle.position.y = 0.20;
+    const pad = toonBox(0.45, 0.08, 0.24, p.stamp_color || '#DC2626'); pad.position.y = 0.04;
     stampMesh.add(handle, pad);
-    stampMesh.position.set(0, p.stamp_at !== undefined ? 0.55 : 0.04, 0.1);
+    stampMesh.position.set(hasTimedStamp ? 0.36 : 0.56, hasTimedStamp ? 0.62 : 0.18, hasTimedStamp ? 0.32 : 0.44);
     g.add(stampMesh);
     g.userData.stampMesh = stampMesh;
+    if (hasTimedStamp) g.userData.stampState = { mat: sheetMat, postTex };
   } else if (kind === 'wall_calendar') {
-    const tex = makeLabelCanvasTex(320, 384, '#FAF6EB', '#141414', p.lines || [{ text: p.month || '1892', size: 42 }, { text: p.text || 'MAY', size: 68 }], 'calendar');
+    const lines = buildLines(p.lines, p.text, 56);
+    if (p.month && (!p.lines || p.lines.length === 0)) lines.unshift({ text: p.month, size: 40 });
+    const tex = makeLabelCanvasTex(320, 384, '#FAF6EB', '#141414', lines, 'calendar');
     const cal = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.25, 0.08), toonMat('#FFFFFF', tex));
     addToonOutline(cal, { thickness: 0.95 }); g.add(cal);
   } else if (kind === 'monitor_screen') {
     const casing = toonBox(2.2, 1.45, 0.24, '#334155', null, true);
-    const tex = makeLabelCanvasTex(512, 320, '#0F172A', '#0284C7', p.lines || [{ text: p.text || 'SYSTEM ONLINE', size: 42, color: '#38BDF8' }], 'screen');
-    const scr = new THREE.Mesh(new THREE.BoxGeometry(1.94, 1.18, 0.04), new THREE.MeshBasicMaterial({ map: tex }));
+    const preLines = buildLines(p.pre_lines, p.pre_text, 40);
+    const postLines = buildLines(p.post_lines || p.lines, p.post_text || p.text, 40);
+    const hasSwap = (p.change_at !== undefined || p.sync_at !== undefined) && preLines.length > 0 && postLines.length > 0;
+    const preTex = makeLabelCanvasTex(512, 320, '#0F172A', '#0284C7', hasSwap ? preLines : postLines, 'screen');
+    const postTex = hasSwap ? makeLabelCanvasTex(512, 320, '#0F172A', '#22C55E', postLines.map((l) => ({ ...l, color: l.color || '#4ADE80' })), 'screen') : null;
+    const scrMat = new THREE.MeshBasicMaterial({ map: preTex });
+    const scr = new THREE.Mesh(new THREE.BoxGeometry(1.94, 1.18, 0.04), scrMat);
     scr.position.z = 0.12; g.add(casing, scr);
+    if (hasSwap) g.userData.stateSwap = { mat: scrMat, postTex, swapAt: p.change_at ?? p.sync_at };
   } else if (kind === 'gauge_dial') {
     const dial = buildClockDialMesh(p.radius || 0.72, '#FAF6EB', '#475569', p.needle_from ?? -0.8, 0.4);
     g.add(dial);
@@ -587,70 +656,117 @@ function buildDiegeticProp(kind, p) {
   return g;
 }
 
-// ---------- Visual Metaphor Cutaway Mechanism Props ----------
-function buildMetaphorProp(kind, p) {
-  const g = new THREE.Group();
-  if (kind === 'balance_scale') {
-    const base = toonBox(1.4, 0.18, 0.8, '#4D321C', null, true); base.position.y = 0.09; g.add(base);
-    const pillar = toonCyl(0.10, 0.14, 1.9, 10, '#D97706'); pillar.position.y = 1.05; g.add(pillar);
-    const beamPivot = new THREE.Group(); beamPivot.position.y = 1.95;
-    const beam = toonBox(2.6, 0.12, 0.14, '#EAB308', null, true); beamPivot.add(beam);
-    for (const [px, col] of [[-1.15, '#DC2626'], [1.15, '#2563EB']]) {
-      const chain = toonCyl(0.025, 0.025, 0.65, 6, '#334155'); chain.position.set(px, -0.35, 0); beamPivot.add(chain);
-      const pan = toonCyl(0.45, 0.25, 0.12, 12, '#FACC15'); pan.position.set(px, -0.70, 0); beamPivot.add(pan);
-      const weight = toonBox(0.38, 0.34, 0.38, col, null, true); weight.position.set(px, -0.48, 0); beamPivot.add(weight);
+// ---------- Bespoke Domain Cutaway & Composable Analogy Builders (Zero Generic Metaphor Templates) ----------
+function makePartGeometry(shape, sz) {
+  const s = shape || 'box';
+  if (s === 'sphere') { const geo = new THREE.SphereGeometry(sz[0] * 0.5, 64, 48); geo.computeVertexNormals(); return geo; }
+  if (s === 'cylinder') { const geo = new THREE.CylinderGeometry(sz[0] * 0.5, sz[2] ? sz[2] * 0.5 : sz[0] * 0.5, sz[1], 64); geo.computeVertexNormals(); return geo; }
+  if (s === 'cone') { const geo = new THREE.ConeGeometry(sz[0] * 0.5, sz[1], 48); geo.computeVertexNormals(); return geo; }
+  if (s === 'torus' || s === 'ring') { const geo = new THREE.TorusGeometry(sz[0] * 0.5, sz[1] || 0.06, 20, 64); geo.computeVertexNormals(); return geo; }
+  return new THREE.BoxGeometry(sz[0], sz[1], sz[2]);
+}
+
+function buildAnalogyPart(partSpec) {
+  const pg = new THREE.Group();
+  const sz = partSpec.size || [0.8, 0.8, 0.8];
+  const col = partSpec.color || '#CBD5E1';
+  const shape = (partSpec.shape || 'box').toLowerCase();
+
+  let preTex = null, postTex = null;
+  if (partSpec.text || partSpec.pre_text || partSpec.post_text) {
+    preTex = makeLabelCanvasTex(384, 256, partSpec.bg_color || '#FAF6EB', partSpec.border_color || '#1E293B', [{ text: partSpec.pre_text || partSpec.text || '', size: 42, color: partSpec.text_color || '#141414' }], 'sign');
+    if (partSpec.post_text && (partSpec.change_at !== undefined || partSpec.sync_at !== undefined)) {
+      postTex = makeLabelCanvasTex(384, 256, partSpec.post_bg || '#DCFCE7', partSpec.border_color || '#166534', [{ text: partSpec.post_text, size: 42, color: partSpec.post_text_color || '#14532D' }], 'sign');
     }
-    g.add(beamPivot);
-    g.userData.pivotBeam = beamPivot;
-  } else if (kind === 'gear_cluster') {
-    const makeGear = (rad, teeth, col) => {
-      const gg = new THREE.Group();
-      const body = toonCyl(rad, rad, 0.18, 16, col); body.rotation.x = Math.PI / 2; gg.add(body);
-      for (let i = 0; i < teeth; i++) {
-        const a = (i / teeth) * Math.PI * 2;
-        const tooth = toonBox(rad * 0.26, rad * 0.28, 0.18, col);
-        tooth.position.set(Math.cos(a) * rad * 1.04, Math.sin(a) * rad * 1.04, 0);
-        tooth.rotation.z = a; gg.add(tooth);
-      }
-      const hole = toonCyl(rad * 0.24, rad * 0.24, 0.22, 10, '#334155'); hole.rotation.x = Math.PI / 2; gg.add(hole);
-      return gg;
-    };
-    const g1 = makeGear(0.75, 10, '#D97706'); g1.position.set(-0.55, 1.35, 0);
-    const g2 = makeGear(0.55, 8, '#94A3B8'); g2.position.set(0.72, 1.35, 0);
-    g.add(g1, g2);
-    g.userData.gears = [g1, g2];
-  } else if (kind === 'domino_row') {
-    const count = p.count || 6;
-    const tiles = [];
-    for (let i = 0; i < count; i++) {
-      const piv = new THREE.Group();
-      piv.position.set((i - (count - 1) * 0.5) * 0.72, 0, 0);
-      const dom = toonBox(0.18, 1.15, 0.56, i === count - 1 ? '#DC2626' : '#FAF6EB');
-      dom.position.y = 0.575;
-      piv.add(dom); g.add(piv);
-      tiles.push(piv);
-    }
-    g.userData.dominos = tiles;
-  } else if (kind === 'lever_fulcrum') {
-    const wedge = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.65, 3), toonMat('#334155'));
-    wedge.position.y = 0.32; addToonOutline(wedge, { thickness: 1.0 }); g.add(wedge);
-    const beam = new THREE.Group(); beam.position.y = 0.65;
-    const plank = toonBox(3.0, 0.14, 0.48, '#C69766'); beam.add(plank);
-    const blkL = toonBox(0.5, 0.5, 0.42, '#EF4444'); blkL.position.set(-1.15, 0.32, 0); beam.add(blkL);
-    const blkR = toonBox(0.32, 0.32, 0.32, '#3B82F6'); blkR.position.set(1.15, 0.24, 0); beam.add(blkR);
-    g.add(beam);
-    g.userData.pivotBeam = beam;
-  } else if (kind === 'signal_wave_display') {
-    const bars = [];
-    const n = 9;
-    for (let i = 0; i < n; i++) {
-      const b = toonBox(0.24, 1.0, 0.24, i % 2 === 0 ? '#38BDF8' : '#F59E0B');
-      b.position.set((i - (n - 1) * 0.5) * 0.36, 0.5, 0);
-      g.add(b); bars.push(b);
-    }
-    g.userData.waveBars = bars;
   }
-  g.add(makeGroundContactShadow(1.3, 0.75, 0.55));
+  const mat = toonMat(preTex ? '#FFFFFF' : col, preTex);
+  const mesh = new THREE.Mesh(makePartGeometry(shape, sz), mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  addToonOutline(mesh, { thickness: 0.95, creases: shape === 'box' });
+  pg.add(mesh);
+
+  if (partSpec.pos) pg.position.set(partSpec.pos[0], partSpec.pos[1], partSpec.pos[2]);
+  if (partSpec.rot) pg.rotation.set(partSpec.rot[0] || 0, partSpec.rot[1] || 0, partSpec.rot[2] || 0);
+  if (postTex) pg.userData.stateSwap = { mat, postTex, swapAt: partSpec.change_at ?? partSpec.sync_at };
+  pg.userData.partSpec = partSpec;
+  return pg;
+}
+
+function buildDomainAnalogyProp(kind, p) {
+  const g = new THREE.Group();
+  if (kind === 'analogy_object' || kind === 'composite') {
+    const subParts = [];
+    for (const part of (p.parts || [])) {
+      const pn = buildAnalogyPart(part);
+      g.add(pn);
+      subParts.push(pn);
+    }
+    g.userData.analogyParts = subParts;
+  } else if (kind === 'smartphone' || kind === 'phone_device') {
+    const chassis = toonBox(0.92, 1.78, 0.12, p.color || '#1E293B', null, true);
+    chassis.position.y = 0.92;
+    const preTxt = p.pre_text || 'SYNCING...';
+    const postTxt = p.post_text || p.text || 'UPDATED';
+    const hasSwap = p.sync_at !== undefined || p.change_at !== undefined;
+    const preTex = makeLabelCanvasTex(256, 448, '#0F172A', '#38BDF8', [{ text: p.header || 'CLOCK', size: 28, color: '#94A3B8', y: 90 }, { text: hasSwap ? preTxt : postTxt, size: 42, color: '#38BDF8', y: 240 }], 'screen');
+    const postTex = hasSwap ? makeLabelCanvasTex(256, 448, '#064E3B', '#34D399', [{ text: p.header || 'CLOCK', size: 28, color: '#A7F3D0', y: 90 }, { text: postTxt, size: 42, color: '#FFFFFF', y: 240 }], 'screen') : null;
+    const scrMat = new THREE.MeshBasicMaterial({ map: preTex });
+    const scr = new THREE.Mesh(new THREE.BoxGeometry(0.78, 1.54, 0.03), scrMat);
+    scr.position.set(0, 0.92, 0.065);
+    const bar = toonBox(0.28, 0.04, 0.02, '#94A3B8', null, false);
+    bar.position.set(0, 1.74, 0.065);
+    g.add(chassis, scr, bar);
+    if (hasSwap) g.userData.stateSwap = { mat: scrMat, postTex, swapAt: p.sync_at ?? p.change_at };
+    g.add(makeGroundContactShadow(0.65, 0.35, 0.55));
+  } else if (kind === 'soup_bowl') {
+    const pts = [new THREE.Vector2(0.0, 0.0), new THREE.Vector2(0.45, 0.0), new THREE.Vector2(0.75, 0.25), new THREE.Vector2(0.92, 0.65), new THREE.Vector2(0.84, 0.68), new THREE.Vector2(0.68, 0.28), new THREE.Vector2(0.40, 0.06), new THREE.Vector2(0.0, 0.06)];
+    const bowlGeo = new THREE.LatheGeometry(pts, 56); bowlGeo.computeVertexNormals();
+    const bowl = new THREE.Mesh(bowlGeo, toonMat(p.color || '#FAF6EB'));
+    bowl.castShadow = true; bowl.receiveShadow = true; addToonOutline(bowl, { thickness: 0.95, creases: false });
+    const broth = toonCyl(0.82, 0.72, 0.06, 56, p.broth_color || '#E86A28', null, false);
+    broth.position.y = 0.52;
+    g.add(bowl, broth);
+    const ripples = [];
+    for (let i = 0; i < 3; i++) {
+      const rGeo = new THREE.TorusGeometry(0.25 + i * 0.20, 0.022, 16, 48); rGeo.computeVertexNormals();
+      const rm = new THREE.Mesh(rGeo, toonMat('#FCD34D'));
+      rm.rotation.x = Math.PI / 2; rm.position.y = 0.56;
+      g.add(rm); ripples.push(rm);
+    }
+    g.userData.rippleRings = ripples;
+    g.add(makeGroundContactShadow(0.85, 0.85, 0.58));
+  } else if (kind === 'sync_ring' || kind === 'pulse_ring') {
+    const rings = [];
+    const n = p.count || 3;
+    for (let i = 0; i < n; i++) {
+      const rGeo = new THREE.TorusGeometry(0.55 + i * 0.42, 0.045, 20, 64); rGeo.computeVertexNormals();
+      const ring = new THREE.Mesh(rGeo, toonMat(p.color || '#38BDF8'));
+      addToonOutline(ring, { thickness: 0.8, creases: false });
+      g.add(ring); rings.push(ring);
+    }
+    g.userData.rippleRings = rings;
+  } else if (kind === 'circuit_breaker') {
+    const box = toonBox(1.6, 1.9, 0.35, '#475569', null, true); box.position.y = 0.95; g.add(box);
+    const switches = [];
+    for (let i = 0; i < 3; i++) {
+      const swPiv = new THREE.Group(); swPiv.position.set(-0.42 + i * 0.42, 0.95, 0.20);
+      const lever = toonBox(0.14, 0.34, 0.24, i === 1 ? '#EF4444' : '#E2E8F0');
+      lever.position.y = 0.14; swPiv.add(lever); swPiv.rotation.x = 0.45;
+      g.add(swPiv); switches.push(swPiv);
+    }
+    g.userData.breakerSwitches = switches;
+    g.add(makeGroundContactShadow(0.95, 0.45, 0.55));
+  } else if (kind === 'coin') {
+    const r = p.radius || 0.55;
+    const coin = toonCyl(r, r, 0.12, 64, p.color || '#EAB308');
+    coin.rotation.x = Math.PI / 2;
+    g.add(coin);
+    if (p.text) {
+      const tex = makeLabelCanvasTex(256, 256, p.color || '#FACC15', '#B45309', [{ text: p.text, size: 78, color: '#78350F' }], 'sign');
+      const face = toonCyl(r * 0.84, r * 0.84, 0.13, 64, '#FFFFFF', tex, false);
+      face.rotation.x = Math.PI / 2; g.add(face);
+    }
+  }
   return g;
 }
 
@@ -708,10 +824,10 @@ export async function buildProp(p) {
     const dp = buildDiegeticProp(kind, p);
     g.add(dp);
     Object.assign(g.userData, dp.userData);
-  } else if (['balance_scale', 'gear_cluster', 'domino_row', 'lever_fulcrum', 'signal_wave_display'].includes(kind)) {
-    const mp = buildMetaphorProp(kind, p);
-    g.add(mp);
-    Object.assign(g.userData, mp.userData);
+  } else if (['analogy_object', 'composite', 'smartphone', 'phone_device', 'soup_bowl', 'sync_ring', 'pulse_ring', 'circuit_breaker', 'coin'].includes(kind)) {
+    const ap = buildDomainAnalogyProp(kind, p);
+    g.add(ap);
+    Object.assign(g.userData, ap.userData);
   } else if (kind === 'crate' || kind === 'labeled_crate') {
     g.add(buildTapedBox(0.95, 0.95, 0.95, col, p.label || null));
   } else if (kind === 'sandbag_wall') {
@@ -719,7 +835,9 @@ export async function buildProp(p) {
     const cols = p.width || 6;
     for (let r = 0; r < 3; r++) {
       for (let c = 0; c < cols; c++) {
-        const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.20, 0.46, 4, 8), bagMat);
+        const bagGeo = new THREE.CapsuleGeometry(0.20, 0.46, 8, 24);
+        bagGeo.computeVertexNormals();
+        const bag = new THREE.Mesh(bagGeo, bagMat);
         bag.rotation.z = Math.PI / 2; bag.scale.set(1.0, 1.0, 1.3);
         bag.position.set((c - (cols - 1) / 2) * 0.78 + (r % 2) * 0.25, 0.18 + r * 0.29, 0);
         bag.castShadow = true; bag.receiveShadow = true; addToonOutline(bag, { thickness: 0.95 }); g.add(bag);
@@ -734,13 +852,11 @@ export async function buildProp(p) {
     g.add(makeGroundContactShadow(1.5, 0.85, 0.65));
   } else {
     const size = p.size || [1, 1, 1];
-    const geo = kind === 'sphere' ? new THREE.SphereGeometry(size[0] * 0.5, 16, 12)
-      : kind === 'cylinder' ? new THREE.CylinderGeometry(size[0] * 0.5, size[0] * 0.5, size[1], 14)
-      : kind === 'cone' ? new THREE.ConeGeometry(size[0] * 0.5, size[1], 14)
-      : new THREE.BoxGeometry(size[0], size[1], size[2]);
+    const geo = makePartGeometry(kind, size);
     const mesh = new THREE.Mesh(geo, toonMat(col));
     mesh.position.y = size[1] * 0.5; mesh.castShadow = true; mesh.receiveShadow = true;
-    addToonOutline(mesh, { thickness: 1.0 }); g.add(mesh);
+    addToonOutline(mesh, { thickness: 1.0, creases: !['sphere', 'torus', 'ring'].includes(kind) });
+    g.add(mesh);
   }
 
   if (p.pos) g.position.set(p.pos[0], p.pos[1], p.pos[2]);
@@ -811,31 +927,60 @@ export function updatePropAnimations(pr, absT, localT, u) {
       if (pr.userData.clockDial.userData.hourHand) pr.userData.clockDial.userData.hourHand.rotation.z = -absT * spd * 0.12;
     }
   }
+  if (pr.userData.stateSwap && !pr.userData.swapped && localT >= pr.userData.stateSwap.swapAt) {
+    pr.userData.swapped = true;
+    pr.userData.stateSwap.mat.map = pr.userData.stateSwap.postTex;
+    pr.userData.stateSwap.mat.needsUpdate = true;
+  }
   if (pr.userData.stampMesh && sp.stamp_at !== undefined) {
     const dt = localT - sp.stamp_at;
-    pr.userData.stampMesh.position.y = dt < 0 ? 0.55 : dt < 0.25 ? lerp(0.55, 0.04, ease(dt / 0.12, 'easeIn')) : 0.04;
+    if (dt < 0) {
+      pr.userData.stampMesh.position.set(0.36, 0.62, 0.32);
+    } else if (dt < 0.24) {
+      const k = ease(clamp(dt / 0.14, 0, 1), 'easeIn');
+      pr.userData.stampMesh.position.set(lerp(0.36, 0.0, k), lerp(0.62, 0.04, k), lerp(0.32, 0.28, k));
+      if (dt >= 0.11 && pr.userData.stampState && !pr.userData.stamped) {
+        pr.userData.stamped = true;
+        pr.userData.stampState.mat.map = pr.userData.stampState.postTex;
+        pr.userData.stampState.mat.needsUpdate = true;
+      }
+    } else {
+      // Lift rubber stamp cleanly to the side after impact so stamped ink is 100% readable
+      const lift = ease(clamp((dt - 0.24) / 0.22, 0, 1), 'easeOut');
+      pr.userData.stampMesh.position.set(lerp(0.0, 0.62, lift), lerp(0.04, 0.26, lift), lerp(0.28, 0.42, lift));
+    }
   }
-  if (pr.userData.pivotBeam) {
-    const t0 = sp.tilt_from ?? -0.28, t1 = sp.tilt_to ?? 0.28;
-    pr.userData.pivotBeam.rotation.z = lerp(t0, t1, ease(u, 'easeInOut'));
-  }
-  if (pr.userData.gears) {
-    const spd = sp.drift_speed ?? 1.6;
-    pr.userData.gears[0].rotation.z = absT * spd;
-    pr.userData.gears[1].rotation.z = -absT * spd * 1.25;
-  }
-  if (pr.userData.dominos) {
-    const tStart = sp.fall_start ?? 0.2, iv = sp.fall_interval ?? 0.22;
-    pr.userData.dominos.forEach((tile, idx) => {
-      const dt = clamp((localT - (tStart + idx * iv)) / 0.24, 0, 1);
-      tile.rotation.z = -ease(dt, 'easeIn') * 1.25;
+  if (pr.userData.rippleRings) {
+    pr.userData.rippleRings.forEach((ring, idx) => {
+      const phase = ((absT * 0.85 + idx * 0.33) % 1.0);
+      const sc = 0.65 + phase * 1.15;
+      ring.scale.setScalar(sc);
+      if (ring.rotation.x > 1.0) ring.position.y = 0.55 + Math.sin(phase * Math.PI) * 0.03;
     });
   }
-  if (pr.userData.waveBars) {
-    pr.userData.waveBars.forEach((bar, idx) => {
-      const s = 0.35 + 0.95 * (0.5 + 0.5 * Math.sin(absT * 5.2 - idx * 0.7));
-      bar.scale.y = s; bar.position.y = s * 0.5;
+  if (pr.userData.breakerSwitches) {
+    const flipAt = sp.change_at ?? sp.sync_at ?? 0.6;
+    pr.userData.breakerSwitches.forEach((sw, idx) => {
+      const flipped = localT >= flipAt + idx * 0.18;
+      sw.rotation.x = flipped ? -0.55 : 0.45;
     });
+  }
+  if (pr.userData.analogyParts) {
+    for (const pn of pr.userData.analogyParts) {
+      const ps = pn.userData.partSpec || {};
+      if (pn.userData.stateSwap && !pn.userData.swapped && localT >= pn.userData.stateSwap.swapAt) {
+        pn.userData.swapped = true;
+        pn.userData.stateSwap.mat.map = pn.userData.stateSwap.postTex;
+        pn.userData.stateSwap.mat.needsUpdate = true;
+      }
+      const an = ps.animate || {};
+      const pu = ease(clamp((u - (an.start_u ?? 0.0)) / Math.max(0.01, (an.end_u ?? 1.0) - (an.start_u ?? 0.0)), 0, 1), 'easeInOut');
+      if (an.move_to && ps.pos) pn.position.set(lerp(ps.pos[0], an.move_to[0], pu), lerp(ps.pos[1], an.move_to[1], pu), lerp(ps.pos[2], an.move_to[2], pu));
+      if (an.rot_to && ps.rot) pn.rotation.set(lerp(ps.rot[0] || 0, an.rot_to[0] || 0, pu), lerp(ps.rot[1] || 0, an.rot_to[1] || 0, pu), lerp(ps.rot[2] || 0, an.rot_to[2] || 0, pu));
+      if (an.scale_to) pn.scale.setScalar(lerp(an.scale_from ?? 1.0, an.scale_to, pu));
+      if (an.pulse) pn.scale.setScalar(1.0 + Math.sin(absT * 5.0) * 0.10);
+      if (an.spin) pn.rotation.z = absT * an.spin;
+    }
   }
   if (sp.fall_at !== undefined && sp.pos) {
     const ft = localT - sp.fall_at;

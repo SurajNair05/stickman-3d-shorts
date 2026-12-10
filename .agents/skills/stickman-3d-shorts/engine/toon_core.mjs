@@ -257,10 +257,21 @@ export function toonBox(w, h, d, color, tex = null, outline = true) {
 }
 
 export function toonCyl(rt, rb, h, seg, color, tex = null, outline = true) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), toonMat(color, tex));
+  const s = Math.max(48, seg || 48);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, s), toonMat(color, tex));
   m.castShadow = true;
   m.receiveShadow = true;
-  if (outline) addToonOutline(m, { thickness: 1.0, creaseAngle: 34 });
+  if (outline) addToonOutline(m, { thickness: 1.0, creaseAngle: 45 });
+  return m;
+}
+
+export function toonSphere(r, color, tex = null, outline = true, segW = 64, segH = 48) {
+  const geo = new THREE.SphereGeometry(r, Math.max(48, segW), Math.max(36, segH));
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, toonMat(color, tex));
+  m.castShadow = true;
+  m.receiveShadow = true;
+  if (outline) addToonOutline(m, { thickness: 1.0, creases: false });
   return m;
 }
 
@@ -474,33 +485,33 @@ export const MOODS = {
     sunPos: [5, 14, 9], keyDir: 'left', rimCol: 'rgba(255,214,153,0.42)',
   },
   dramatic: {
-    skyTop: '#0F172A', skyMid: '#334155', skyHorizon: '#64748B',
-    fogColor: '#1E293B', fogDensity: 0.010,
-    sunColor: '#E2E8F0', sunInt: 2.4, hemiSky: '#7DD3FC', hemiGround: '#1E293B', hemiInt: 0.62,
+    skyTop: '#1E293B', skyMid: '#475569', skyHorizon: '#94A3B8',
+    fogColor: '#475569', fogDensity: 0.008,
+    sunColor: '#E2E8F0', sunInt: 2.25, hemiSky: '#93C5FD', hemiGround: '#334155', hemiInt: 0.80,
     sunPos: [8, 22, 12], keyDir: 'left', rimCol: 'rgba(125,211,252,0.50)',
   },
 };
 
 export const ACT_PROFILES = {
   setup: {
-    keyMul: 1.05, hemiMul: 1.0, fillMul: 0.74,
+    keyMul: 1.05, hemiMul: 1.02, fillMul: 0.78,
     shadowTint: [0.97, 0.99, 1.03], highlightTint: [1.03, 1.01, 0.97],
-    contrast: 1.05, saturation: 1.05, vignette: 0.16, spotInt: 0.0,
+    contrast: 1.04, saturation: 1.05, vignette: 0.14, spotInt: 0.0,
   },
   escalation: {
-    keyMul: 1.10, hemiMul: 0.94, fillMul: 0.62,
+    keyMul: 1.10, hemiMul: 0.96, fillMul: 0.68,
     shadowTint: [1.02, 0.96, 0.92], highlightTint: [1.05, 1.00, 0.94],
-    contrast: 1.08, saturation: 1.06, vignette: 0.22, spotInt: 2.0,
+    contrast: 1.07, saturation: 1.06, vignette: 0.18, spotInt: 2.0,
   },
   climax: {
-    keyMul: 1.20, hemiMul: 0.72, fillMul: 0.44,
-    shadowTint: [0.88, 0.93, 1.07], highlightTint: [1.04, 1.04, 1.06],
-    contrast: 1.14, saturation: 0.94, vignette: 0.30, spotInt: 4.5,
+    keyMul: 1.18, hemiMul: 0.84, fillMul: 0.56,
+    shadowTint: [0.90, 0.94, 1.06], highlightTint: [1.04, 1.04, 1.06],
+    contrast: 1.10, saturation: 0.96, vignette: 0.24, spotInt: 4.0,
   },
   resolution: {
-    keyMul: 1.06, hemiMul: 0.98, fillMul: 0.68,
+    keyMul: 1.06, hemiMul: 1.00, fillMul: 0.74,
     shadowTint: [0.98, 0.98, 0.96], highlightTint: [1.04, 1.02, 0.96],
-    contrast: 1.05, saturation: 1.05, vignette: 0.20, spotInt: 1.2,
+    contrast: 1.04, saturation: 1.05, vignette: 0.16, spotInt: 1.2,
   },
 };
 
@@ -515,7 +526,7 @@ export function inferAct(shot, totalDur) {
 
 export function createSkyDome(moodKey) {
   const m = MOODS[moodKey] || MOODS.daylight;
-  const geo = new THREE.SphereGeometry(180, 32, 24);
+  const geo = new THREE.SphereGeometry(200, 56, 36);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -544,14 +555,16 @@ export function createSkyDome(moodKey) {
       void main() {
         vec3 d = normalize(vWorldPos);
         float h = clamp(d.y, 0.0, 1.0);
-        vec3 col = mix(horColor, midColor, smoothstep(0.0, 0.28, h));
-        col = mix(col, topColor, smoothstep(0.28, 0.85, h));
-        vec2 uv = d.xz / (d.y + 0.18) * 1.4;
-        float n = noise(uv * 1.8) * 0.6 + noise(uv * 3.7) * 0.4;
-        float cloud = smoothstep(0.54, 0.61, n) * smoothstep(0.05, 0.25, h);
-        col = mix(col, vec3(0.98, 0.96, 0.93), cloud * (1.0 - isNight * 0.72) * 0.85);
+        vec3 col = mix(horColor, midColor, smoothstep(0.0, 0.34, h));
+        col = mix(col, topColor, smoothstep(0.32, 0.88, h));
+        // Soft low-contrast stylized pastel cloud bands harmonizing with mood palette (zero dark blotches!)
+        vec2 uv = vec2(d.x * 1.4, d.z * 0.9) / (d.y + 0.32);
+        float wisp = noise(uv * 0.9) * 0.65 + noise(uv * 2.1 + vec2(3.1, 1.7)) * 0.35;
+        float veil = smoothstep(0.45, 0.78, wisp) * smoothstep(0.06, 0.28, h) * (1.0 - smoothstep(0.55, 0.92, h));
+        vec3 cloudCol = mix(horColor, vec3(0.98, 0.95, 0.91), isNight > 0.5 ? 0.22 : 0.52);
+        col = mix(col, cloudCol, veil * (isNight > 0.5 ? 0.16 : 0.34));
         if (isNight > 0.5) {
-          float moon = smoothstep(0.996, 0.9985, dot(d, normalize(vec3(-0.35, 0.45, -0.8))));
+          float moon = smoothstep(0.9965, 0.9985, dot(d, normalize(vec3(-0.35, 0.45, -0.8))));
           col += vec3(0.88, 0.94, 1.0) * moon;
         }
         gl_FragColor = vec4(col, 1.0);

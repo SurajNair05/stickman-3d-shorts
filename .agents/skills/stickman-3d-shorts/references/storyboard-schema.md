@@ -5,18 +5,32 @@
   "title": "Short Title",
   "duration": 35.9,
   "bpm": 120,
+  "characters_manifest": {
+    "hero": {
+      "name": "Hero Name",
+      "role": "protagonist",
+      "outfit": "clockmaker",
+      "hat": "flat_cap",
+      "hair": "short_crop",
+      "glasses": true,
+      "mustache": false,
+      "height": 2.4,
+      "palette": { "coat": "#78350F", "vest": "#B45309", "shirt": "#F1F5F9" }
+    }
+  },
   "shots": [
     {
       "id": "shot_001",
       "start": 0.0,
       "end": 2.6,
       "act": "setup",
-      "env": "intersection",
-      "backdrop_id": "intersection_curb_ecu",
+      "env": "clock_shop",
+      "backdrop_id": "clock_shop_counter_ecu",
       "framing": "MACRO_ECU",
-      "mood": "daylight",
+      "mood": "interior",
       "music_mood": "setup",
       "transition": "cut",
+      "narration": "Concrete summary of shot action for Beat-1/verb QA.",
       "camera": {
         "move": "DOLLY_PUSH",
         "from": { "pos": [0.2, 1.35, 3.1], "lookAt": [0, 1.15, 0.4], "fov": 40 },
@@ -27,46 +41,37 @@
         "shake": 0.0,
         "shake_at": 0.0
       },
-      "fx": ["police_sirens"],
+      "fx": [],
       "props": [
         {
-          "id": "evidence_doc",
+          "id": "ledger_doc",
           "kind": "stamped_document",
-          "text": "EVIDENCE #4",
-          "stamp_at": 1.4,
-          "pos": [0.0, 0.9, 0.4]
-        },
-        {
-          "kind": "car_3d",
-          "color": "#2563EB",
-          "police_car": true,
-          "pos": [2.2, 0, -2.5],
-          "move_to": [2.2, 0, 1.5]
+          "pre_text": "SHOP LEDGER",
+          "post_text": "PAID: 6d",
+          "stamp_at": 1.3,
+          "pos": [0.0, 1.08, 0.4]
         }
       ],
       "particles": [
-        { "kind": "dust_puffs", "pos": [1.1, 0.1, 0.5], "count": 14, "at": 1.2, "life": 0.6 }
+        { "kind": "dust_puffs", "pos": [0.0, 1.12, 0.4], "count": 10, "at": 1.35, "life": 0.5 }
       ],
       "characters": [
         {
-          "name": "Officer",
-          "outfit": "police",
-          "hat": "police_cap",
+          "id": "hero",
           "view_mode": "three_quarter",
-          "pose": "pointing",
-          "expression": "angry_yell",
-          "held": "handcuffs",
-          "pos": [-0.8, 0, 0.5],
-          "height": 2.4,
+          "pose": "reaching",
+          "expression": "sharp_focus",
+          "held": "pocket_watch",
+          "pos": [-0.8, 0, -0.35],
           "actions": [
-            { "at": 0.0, "pose": "pointing", "expression": "squint_suspicious", "view_mode": "three_quarter" },
-            { "at": 1.1, "pose": "shouting", "expression": "angry_yell", "view_mode": "profile" }
+            { "at": 0.0, "pose": "reaching", "expression": "squint_suspicious", "view_mode": "three_quarter" },
+            { "at": 1.2, "pose": "talking", "expression": "smug_side_eye", "view_mode": "three_quarter" }
           ]
         }
       ],
       "sfx": [
         { "at": 0.1, "kind": "click", "gain": 0.85, "pan": -0.2 },
-        { "at": 1.4, "kind": "slam", "gain": 0.9, "pan": 0.0 }
+        { "at": 1.35, "kind": "slam", "gain": 0.9, "pan": 0.0 }
       ]
     }
   ]
@@ -84,16 +89,17 @@
 - **`silhouette`**: `true` on `SILHOUETTE` / climax shots for dark rim-lit contrast.
 - **`light_sweep`**: `{ "from": [x,y,z], "to": [x,y,z] }` sweeping key shadows across surfaces/faces.
 - **`camera`**: `move` in `CRANE_REVEAL`, `DOLLY_PUSH`, `ORBIT_ARC` (`pivot`, `radius`, `start_deg`, `end_deg`), `CUTAWAY_PEDESTAL`, `ACTION_TRACK` (`track_prop`, `offset`), `IMPACT_SHAKE` (`shake`, `shake_at`); plus optional `dof` (`0–1`), `focus_dist`, `rack_focus: [d0, d1]`, `handheld` (`default 1.0`).
+- **`characters_manifest`** *(Mandatory top-level map)*: Locks `name`, `role` (`protagonist`, `antagonist`, `ally`, `customer`, `crowd`), `outfit`, `hat`, `hair` (`bob`, `bun`, `short_crop`, `side_part`, `slick`, `curly`, `balding`), `glasses`, `mustache`, `height`/`scale`, and `palette` (`coat`, `vest`, `shirt` — no pure-black palettes < `0.015` luma).
 - **`props[].kind`**:
-  - **Diegetic Storytelling:** `wall_sign`, `plaque`, `newspaper`, `stamped_document` (`stamp_at`), `wall_calendar`, `monitor_screen`, `gauge_dial` (`needle_from`, `needle_to`), `labeled_crate` (`label`).
-  - **Metaphor Cutaway:** `balance_scale` (`tilt_from`, `tilt_to`), `gear_cluster` (`drift_speed`), `domino_row` (`fall_start`, `fall_interval`), `lever_fulcrum` (`tilt_from`, `tilt_to`), `signal_wave_display`.
-  - **World & Hero Props:** `glb` (`model`), `car_3d`, `warship_3d`, `plane_3d`, `palm_tree`, `island_dome`, `shadow_wing`, `pocket_watch`, `grandfather_clock`, `skeleton`, `bone_pile`, `tree`, `dead_tree`, `crate`, `sandbag_wall`, `table`, `desk`, `map_table`, `box`, `sphere`, `cylinder`, `cone`.
-  - **Grounding & Keyframed State Changes:** `parent`, `snap_ground`, `move_to`, `rot_to`, `scale_to`, `color_to`, `break_at`, `fall_at`.
+  - **Diegetic Storytelling (Zero generic strings):** `wall_sign`, `plaque`, `newspaper`, `stamped_document` (`pre_text`/`pre_lines`, `post_text`/`stamp_text`, `stamp_at`), `wall_calendar`, `monitor_screen` (`pre_text`, `post_text`, `change_at`/`sync_at`), `gauge_dial` (`needle_from`, `needle_to`), `labeled_crate` (`label`).
+  - **Dynamic Analogy Cutaway (Bespoke script-matched props):** `analogy_object` / `composite` with custom `parts[]` (`{ shape, size, pos, rot, color, text, pre_text, post_text, change_at, animate: { move_to, rot_to, scale_to, pulse, spin } }`), plus domain mechanisms `smartphone` (`pre_text`, `post_text`, `sync_at`), `soup_bowl`, `circuit_breaker` (`change_at`), `sync_ring`, `pulse_ring`, `coin`. **Legacy generic templates (`balance_scale`, `gear_cluster`, `domino_row`, `lever_fulcrum`, `signal_wave_display`) are banned.**
+  - **World & Hero Props:** `glb` (`model`), `car_3d`, `warship_3d`, `plane_3d`, `palm_tree`, `island_dome`, `shadow_wing`, `pocket_watch`, `grandfather_clock`, `skeleton`, `bone_pile`, `tree`, `dead_tree`, `crate`, `sandbag_wall`, `table`, `desk`, `map_table`, `box`, `sphere`, `cylinder`, `cone`, `torus`, `ring`.
+  - **Grounding & Keyframed State Changes:** `parent`, `snap_ground`, `move_to`, `rot_to`, `scale_to`, `color_to`, `break_at`, `fall_at`, `sync_at`, `change_at`.
 - **`characters[]`**:
-  - `view_mode` / `facing`: `three_quarter`, `three_quarter_left`, `profile`, `profile_left`, `back` / `ots` (Over-the-Shoulder back-of-head), `ots_left`, `front`, plus explicit `yaw_deg` & `yaw_to` keyframe rotation.
+  - `id` matching `characters_manifest`, optional per-shot `role`, `silhouette` (`false` to keep focal protagonist lit in `SILHOUETTE` shot), `view_mode` / `facing` (`three_quarter`, `three_quarter_left`, `profile`, `profile_left`, `back` / `ots`, `ots_left`, `front`, `yaw_deg`, `yaw_to`).
   - `outfit`: `police`, `scientist`, `suit`, `hoodie`, `soldier_khaki`, `soldier_grey`, `general_officer`, `navy_captain`, `navy_sailor`, `victorian_dress`, `clockmaker`, `reporter`.
   - `hat`: `none`, `police_cap`, `brodie_helmet`, `stahlhelm`, `naval_cap`, `sailor_cap`, `victorian_hat`, `bonnet`, `top_hat`, `flat_cap` (`glasses: true`, `loupe: true`).
-  - `expression` (12 states): `neutral`, `smug_side_eye`, `smug_closed_eyes`, `gritting_teeth`, `sweating_nervous`, `shocked_wide`, `angry_yell`, `squint_suspicious`, `happy_laugh`, `shrug_confused`, `anime_locked_in_glint`, `fuming_rage`.
+  - `expression` (12 states): `neutral`, `smug_side_eye`, `smug_closed_eyes`, `gritting_teeth`, `sweating_nervous`, `shocked_wide`, `angry_yell`, `squint_suspicious`, `happy_laugh`, `shrug_confused`, `sharp_focus`, `fuming_rage` (glowing sci-fi eyes banned unless `allow_sci_fi_eyes: true` and explicitly in script).
   - `pose`: `idle`, `talking`, `pointing`, `reaching`, `observing`, `walking`, `running`, `chopping`, `crouching`, `peeking`, `ducking`, `sitting`, `shouting`, `celebrating`, `shrug_confused`.
   - `held`: `none`, `flashlight`, `magnifying_glass`, `handcuffs`, `mug`, `axe`, `branch`, `paintbrush`, `binoculars`, `pocket_watch`, `handbag`, `coin`, `notepad`, `camera`, `document`, `newspaper`.
 - **`fx[]`** *(Strict optical filters ONLY — HUD banners, text pills, and speed lines are forbidden)*: `"sepia_flashback"`, `"police_sirens"`.

@@ -24,10 +24,85 @@ BANNED_FX_KINDS = {
     "shockwave_shatter",
 }
 
+BANNED_METAPHOR_PROPS = {
+    "balance_scale",
+    "gear_cluster",
+    "domino_row",
+    "lever_fulcrum",
+    "signal_wave_display",
+}
+
+BANNED_GENERIC_STRINGS = {
+    "CASE REPORT",
+    "BREAKING NEWS",
+    "SYSTEM ONLINE",
+    "VERIFIED",
+    "SIGN",
+    "THE TIMES",
+}
+
+MODERN_SLANG_TERMS = {
+    "WAIT WHAT",
+    "NO WAY",
+    "VIRAL",
+    "CLICK HERE",
+    "SUBSCRIBE",
+    "OMG",
+    "LITERALLY",
+    "HACKED",
+    "APP STORE",
+    "WIFI",
+}
+
+EXTERIOR_ENVS = {
+    "intersection",
+    "road_chase",
+    "alley_dumpster",
+    "tropical_shore",
+    "greenwich_observatory",
+    "london_street",
+    "trench",
+}
+
+INDOOR_SOLID_PROPS = {"table", "desk", "map_table", "podium", "crate", "labeled_crate", "box"}
+IDENTITY_LOCK_KEYS = ("palette", "outfit", "hat", "hair", "glasses", "mustache", "height", "scale", "role")
+
 INSERT_FRAMINGS = {"INSERT", "MACRO_ECU"}
 SCALE_FRAMINGS = {"WIDE_SCALE", "BIRDS_EYE", "SILHOUETTE", "CRANE_WIDE"}
 DIALOGUE_FRAMINGS = {"OTS", "TWO_SHOT_3Q", "REACTION_CU", "MEDIUM"}
 HOOK_FRAMINGS = {"MACRO_ECU", "ESTABLISHING_PUSH", "CRANE_REVEAL", "INSERT"}
+
+
+def hex_rel_luma(hex_str: str | None) -> float | None:
+    if not isinstance(hex_str, str):
+        return None
+    s = hex_str.strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6:
+        return None
+    try:
+        r, g, b = int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0
+    except ValueError:
+        return None
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def collect_prop_texts(prop: dict[str, Any]) -> list[str]:
+    texts: list[str] = []
+    for k in ("text", "pre_text", "post_text", "stamp_text", "header", "masthead", "label"):
+        v = prop.get(k)
+        if isinstance(v, str) and v.strip():
+            texts.append(v.strip())
+    for list_key in ("lines", "pre_lines", "post_lines"):
+        for ln in (prop.get(list_key) or []):
+            t = ln if isinstance(ln, str) else (ln.get("text") if isinstance(ln, dict) else "")
+            if isinstance(t, str) and t.strip():
+                texts.append(t.strip())
+    for pt in (prop.get("parts") or []):
+        if isinstance(pt, dict):
+            texts.extend(collect_prop_texts(pt))
+    return texts
 
 
 def vec_sub(a: list[float], b: list[float]) -> list[float]:
@@ -237,49 +312,230 @@ def audit_storyboard(sb: dict[str, Any], audio_analysis: dict[str, Any] | None =
         )
     else:
         for ms in metaphors:
+            if not (ms.get("props") or []):
+                errors.append(
+                    f"Metaphor cutaway {ms.get('id')} has no bespoke domain/analogy props; build script-specific 'analogy_object' props."
+                )
             mid_u = (float(ms.get("start", 0.0)) + float(ms.get("end", 0.0))) * 0.5 / total_dur
             if mid_u < 0.50 or mid_u > 0.90:
                 warnings.append(
                     f"Metaphor cutaway {ms.get('id')} lands at {mid_u*100:.0f}% runtime (recommended 70-80% factual pivot window)."
                 )
 
-    # 6. Dialogue & Portrait Scale Checks (9:16 45-70% rule + anti-static dead framing + billboard warning)
-    for s in shots:
+    # 6. Round-2 Character Registry, Silhouette Distinction & Accessory-Lock Check
+    manifest = sb.get("characters_manifest")
+    any_chars = any(s.get("characters") for s in shots)
+    if any_chars and (not isinstance(manifest, dict) or len(manifest) == 0):
+        errors.append(
+            "Missing top-level 'characters_manifest' dictionary locking every recurring character's "
+            "palette, outfit, hat, hair, glasses, mustache, and height/scale."
+        )
+    if isinstance(manifest, dict) and len(manifest) > 0:
+        antagonists: list[tuple[str, dict[str, Any]]] = []
+        others: list[tuple[str, dict[str, Any]]] = []
+        for cid, mspec in manifest.items():
+            role = str(mspec.get("role", "")).lower()
+            if role in {"antagonist", "villain", "rival"}:
+                antagonists.append((cid, mspec))
+            else:
+                others.append((cid, mspec))
+            # Check anti-black-crush on manifest outfit colors
+            pal = mspec.get("palette") or {}
+            for pk in ("coat", "vest", "shirt"):
+                lum = hex_rel_luma(pal.get(pk))
+                if lum is not None and lum < 0.035:
+                    errors.append(
+                        f"Manifest '{cid}' palette.{pk} ({pal.get(pk)}) is near pure black (luma {lum:.3f} < 0.035) and will crush to black."
+                    )
+        for aid, aspec in antagonists:
+            a_coat = str((aspec.get("palette") or {}).get("coat", "")).lower()
+            for oid, ospec in others:
+                o_coat = str((ospec.get("palette") or {}).get("coat", "")).lower()
+                same_outfit_hat = (
+                    aspec.get("outfit") == ospec.get("outfit")
+                    and (aspec.get("hat") or "none") == (ospec.get("hat") or "none")
+                )
+                if same_outfit_hat and a_coat and a_coat == o_coat:
+                    errors.append(
+                        f"Distinct silhouette violation: antagonist '{aid}' shares identical outfit/hat/coat color ({a_coat}) with '{oid}'."
+                    )
+
+    is_historical_story = any(
+        kw in json.dumps({k: v for k, v in sb.items() if k != "shots"}).lower()
+        for kw in ("18", "190", "191", "192", "193", "194", "victorian", "greenwich", "london_street", "trench", "ww1", "ww2")
+    ) or any(str(s.get("env", "")).lower() in {"greenwich_observatory", "london_street", "clock_shop", "trench"} for s in shots)
+
+    # 7. Dialogue, Scale, Literal Motion, Diegetic Text, Props, Enclosure & Luminance Checks
+    seen_char_looks: dict[str, dict[str, Any]] = {}
+    for s_idx, s in enumerate(shots):
         sid = s.get("id", "?")
+        dur_s = max(0.0, float(s.get("end", 0.0)) - float(s.get("start", 0.0)))
         framing = str(s.get("framing", "")).upper()
+        env = str(s.get("env", "intersection")).lower()
         cam = s.get("camera", {})
         f_pos = cam.get("from", {}).get("pos", [0, 2, 5])
+        t_pos = cam.get("to", {}).get("pos", f_pos)
         fov = float(cam.get("from", {}).get("fov", 46))
         chars = s.get("characters") or []
+        props = s.get("props") or []
+        is_sil = s.get("silhouette") is True or framing == "SILHOUETTE"
 
+        # 7a. Character manifest identity lock & black-crush guard
+        for ch in chars:
+            cid = ch.get("id")
+            if isinstance(manifest, dict) and manifest:
+                if not cid or cid not in manifest:
+                    errors.append(f"Character '{ch.get('name', '?')}' in {sid} is not registered in 'characters_manifest'.")
+                else:
+                    mspec = manifest[cid]
+                    for lk in IDENTITY_LOCK_KEYS:
+                        if lk in ch and ch[lk] != mspec.get(lk):
+                            errors.append(
+                                f"Character accessory/identity drift in {sid} for '{cid}': '{lk}' changed from manifest {mspec.get(lk)!r} to {ch[lk]!r}."
+                            )
+            else:
+                ident = str(cid or ch.get("name") or "")
+                if ident:
+                    snap = {lk: ch.get(lk) for lk in ("hat", "hair", "outfit", "glasses", "mustache", "palette") if lk in ch}
+                    if ident in seen_char_looks:
+                        for lk, lv in snap.items():
+                            if lk in seen_char_looks[ident] and seen_char_looks[ident][lk] != lv:
+                                errors.append(f"Character '{ident}' drifted '{lk}' in {sid}: {seen_char_looks[ident][lk]!r} -> {lv!r}.")
+                    seen_char_looks.setdefault(ident, {}).update(snap)
+
+            expr = str(ch.get("expr", "")).lower()
+            if expr == "anime_locked_in_glint" and ch.get("allow_sci_fi_eyes") is not True:
+                errors.append(
+                    f"Arbitrary glowing sci-fi eye expression 'anime_locked_in_glint' used in {sid} without 'allow_sci_fi_eyes: true'. Use 'sharp_focus' instead."
+                )
+
+            if not is_sil:
+                pal = ch.get("palette") or (manifest.get(cid, {}).get("palette") if isinstance(manifest, dict) and cid in manifest else {}) or {}
+                for pk in ("coat", "vest", "shirt"):
+                    lum = hex_rel_luma(pal.get(pk))
+                    if lum is not None and lum < 0.035:
+                        errors.append(f"Character '{ch.get('name', cid)}' in {sid} has pure black palette.{pk} ({pal.get(pk)}).")
+
+        # 7b. Prop checks: banned metaphor props, banned placeholder strings, pre/post sync, stage collision
+        for pr in props:
+            pk = str(pr.get("kind", "")).lower()
+            if pk in BANNED_METAPHOR_PROPS:
+                errors.append(
+                    f"Banned generic metaphor prop '{pk}' in {sid}. Replace with script-specific 'analogy_object' / domain prop."
+                )
+            if pr.get("eye_glow") and pr.get("allow_sci_fi_eyes") is not True:
+                errors.append(f"Arbitrary prop eye_glow in {sid} is banned unless explicitly justified.")
+
+            if pk in {"wall_sign", "plaque", "newspaper", "stamped_document", "wall_calendar", "monitor_screen", "analogy_object", "smartphone", "labeled_crate"}:
+                texts = collect_prop_texts(pr)
+                if pk in {"wall_sign", "plaque", "newspaper", "stamped_document", "wall_calendar", "monitor_screen"} and not texts:
+                    errors.append(f"Diegetic prop '{pk}' in {sid} has no text/lines authored.")
+                for txt in texts:
+                    up = " ".join(txt.upper().split())
+                    if up in BANNED_GENERIC_STRINGS:
+                        errors.append(f"Banned generic template string '{txt}' on '{pk}' in {sid}. Author bespoke story-specific copy.")
+                    if is_historical_story and any(sl in up for sl in MODERN_SLANG_TERMS):
+                        errors.append(f"Anachronistic modern slang '{txt}' on '{pk}' in historical {sid}.")
+
+                if pk == "stamped_document" and pr.get("stamp_at") is not None:
+                    has_pre = bool(pr.get("pre_text") or pr.get("pre_lines") or pr.get("header"))
+                    has_post = bool(pr.get("post_text") or pr.get("stamp_text") or pr.get("text"))
+                    if not (has_pre and has_post):
+                        errors.append(
+                            f"'stamped_document' with stamp_at in {sid} must separate pre-stamp ('pre_text'/'pre_lines') and post-stamp ('post_text'/'stamp_text') states."
+                        )
+                    if float(pr["stamp_at"]) > max(0.2, dur_s - 0.15):
+                        errors.append(f"'stamped_document' stamp_at={pr['stamp_at']}s occurs too close to shot end ({dur_s:.2f}s) in {sid}.")
+
+            # Prop-to-character depth collision check (prevent podium/desk fusion)
+            if pk in INDOOR_SOLID_PROPS and pr.get("pos"):
+                ppos = pr["pos"]
+                for ch in chars:
+                    cpos = ch.get("pos", [0, 0, 0])
+                    if abs(cpos[0] - ppos[0]) < 0.72 and abs(cpos[2] - ppos[2]) < 0.44 and abs(cpos[1] - ppos[1]) < 0.6:
+                        errors.append(
+                            f"Prop-character fusion in {sid}: '{ch.get('name', ch.get('id'))}' at {cpos} overlaps solid '{pk}' at {ppos}. Offset Z by >= 0.55m."
+                        )
+
+        if env == "podium":
+            # Built-in podium sits at [0, 0, 1.30]
+            for ch in chars:
+                cpos = ch.get("pos", [0, 0, 0])
+                if abs(cpos[0]) < 0.72 and 0.85 < cpos[2] < 1.72:
+                    errors.append(f"Character at {cpos} fuses into built-in podium ([0, 0, 1.30]) in {sid}. Place behind at z <= 0.75.")
+
+        # 7c. Exterior Enclosure & World-Edge Void Check
+        if env in EXTERIOR_ENVS:
+            if s.get("enclosure") is False:
+                errors.append(f"Exterior enclosure disabled in {sid}; all exteriors must keep 360-degree horizon enclosure.")
+            for ch in chars:
+                cpos = ch.get("pos", [0, 0, 0])
+                if abs(cpos[0]) > 14.0 or cpos[2] < -42.0 or cpos[2] > 16.0:
+                    errors.append(f"Character placed past enclosed exterior set bounds at {cpos} in {sid}.")
+        elif env == "custom_exterior" and s.get("enclosure") is not True:
+            errors.append(f"Un-enclosed 'custom_exterior' in {sid} risks world-edge horizon void; use an enclosed exterior preset or set enclosure: true with horizon props.")
+
+        # 7d. Lighting floor & Silhouette focal-anchor check
+        if s.get("ambient_override") is not None and float(s["ambient_override"]) < 0.16 and not is_sil:
+            errors.append(f"Low ambient_override ({s['ambient_override']}) in {sid} violates anti-black-crush ambient floor.")
+        if is_sil:
+            if not chars and not props:
+                errors.append(f"SILHOUETTE shot {sid} has no characters or props to rim-light.")
+            proto_list = [c for c in chars if str(c.get("role", "")).lower() == "protagonist" or c.get("silhouette") is False]
+            if len(chars) >= 2 and proto_list:
+                pp = proto_list[0].get("pos", [0, 0, 0])
+                for oc in chars:
+                    if oc is proto_list[0]:
+                        continue
+                    op = oc.get("pos", [0, 0, 0])
+                    if abs(op[0] - pp[0]) < 0.45 and op[2] > pp[2] and abs(op[1] - pp[1]) < 0.5:
+                        errors.append(f"Silhouette protagonist occlusion in {sid}: crowd figure at {op} blocks focal protagonist at {pp}.")
+
+        # 7e. 9:16 Portrait Scale Rule (45-70% vertical frame height target)
         if framing in {"MEDIUM", "TWO_SHOT_3Q"} and chars:
             for ch in chars:
                 if str(ch.get("view_mode", ch.get("facing", ""))).lower() in {"front"} and not ch.get("yaw_deg"):
-                    warnings.append(f"Character '{ch.get('name')}' in {sid} uses 'facing: front'; prefer 3/4 ('right'/'left'), profile, or OTS.")
+                    warnings.append(f"Character '{ch.get('name', ch.get('id'))}' in {sid} uses 'facing: front'; prefer 3/4 ('right'/'left'), profile, or OTS.")
                 cpos = ch.get("pos", [0, 0, 0])
+                m_h = manifest.get(ch.get("id", ""), {}).get("height") if isinstance(manifest, dict) else None
+                ch_h = float(ch.get("height") or m_h or 2.4)
                 dist = max(0.8, math.sqrt((f_pos[0] - cpos[0]) ** 2 + (f_pos[1] - (cpos[1] + 1.0)) ** 2 + (f_pos[2] - cpos[2]) ** 2))
                 vis_h = 2.0 * dist * math.tan(math.radians(fov) * 0.5)
-                pct = float(ch.get("height", 2.4)) / max(0.1, vis_h)
+                pct = ch_h / max(0.1, vis_h)
                 if pct < 0.36:
                     errors.append(
-                        f"Portrait scale too small in {sid} ({framing}): character '{ch.get('name')}' occupies ~{pct*100:.0f}% vertical height (target 45-70%). Pull camera closer."
+                        f"Portrait scale too small in {sid} ({framing}): '{ch.get('name', ch.get('id'))}' occupies ~{pct*100:.0f}% height (target 45-70%). Pull camera closer."
                     )
                 elif pct < 0.45 or pct > 0.78:
                     warnings.append(
-                        f"Portrait scale notice in {sid} ({framing}): '{ch.get('name')}' is ~{pct*100:.0f}% vertical height (ideal 45-70%)."
+                        f"Portrait scale notice in {sid} ({framing}): '{ch.get('name', ch.get('id'))}' is ~{pct*100:.0f}% height (ideal 45-70%)."
                     )
 
-        # Verb-to-Visual State Change check
-        if chars and not s.get("props") and not s.get("particles") and not s.get("light_sweep"):
-            has_motion = any(
-                ch.get("move_to")
-                or ch.get("actions")
-                or (ch.get("pose", "idle") not in {"idle"})
-                or ch.get("reach_target")
-                for ch in chars
-            )
-            if not has_motion:
-                errors.append(f"Verb-to-Visual State Change failed in {sid}: characters stand completely static in 'idle' with no animated props or state changes.")
+        # 7f. Literal Action / Beat-1 & Verb-to-Visual State Change Check
+        has_prop_anim = any(
+            any(pr.get(k) is not None for k in ("move_to", "to", "rot_to", "scale_to", "color_to", "break_at", "stamp_at", "fall_at", "sync_at", "change_at", "spin"))
+            or any(isinstance(pt, dict) and (pt.get("animate") or pt.get("change_at") is not None) for pt in (pr.get("parts") or []))
+            or pr.get("kind") in {"pocket_watch", "grandfather_clock", "gauge_dial", "soup_bowl", "sync_ring", "pulse_ring", "circuit_breaker", "warship_3d", "plane_3d", "car_3d"}
+            for pr in props
+        )
+        has_char_anim = any(
+            ch.get("move_to")
+            or ch.get("actions")
+            or ch.get("reach_target")
+            or ch.get("prop")
+            or (ch.get("pose", "idle") not in {"idle"})
+            for ch in chars
+        )
+        cam_travel = math.sqrt((t_pos[0] - f_pos[0]) ** 2 + (t_pos[1] - f_pos[1]) ** 2 + (t_pos[2] - f_pos[2]) ** 2)
+        if chars and not props and not s.get("particles") and not s.get("light_sweep") and not has_char_anim:
+            errors.append(f"Verb-to-Visual State Change failed in {sid}: characters stand completely static in 'idle' with no animated props or state changes.")
+
+        beat_txt = str(s.get("narration") or s.get("action") or "").lower()
+        if s_idx == 0 and not has_char_anim and not has_prop_anim and not s.get("particles") and cam_travel < 0.4:
+            errors.append(f"Opening Beat 1 ({sid}) must show literal visible motion (character movement, animated prop, particles, or >=0.4m camera travel).")
+        if beat_txt and any(v in beat_txt for v in ("stamp", "crash", "collide", "enter", "open", "sync", "tap", "touch")):
+            if not (has_char_anim or has_prop_anim or cam.get("shake")):
+                errors.append(f"Literal action verb in {sid} narration ('{beat_txt[:60]}...') has no animated character action, prop trigger, or camera shake.")
 
     # Dialogue framing diversity warning if many character shots exist
     char_shots = [s for s in shots if len(s.get("characters") or []) >= 2]

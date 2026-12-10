@@ -8,6 +8,7 @@ import {
   addToonOutline,
   toonBox,
   toonCyl,
+  toonSphere,
   makeGroundContactShadow,
   makeSoftGlowSprite,
   mountOnSurface,
@@ -27,53 +28,72 @@ import {
   buildGrandfatherClock3D,
 } from './assets3d.mjs';
 
+function addExteriorHorizonEnclosure(scene, groundCol, moodKey, mode = 'urban', brickTone = '#7C5E4E') {
+  // Endless matte ground apron preventing exposed rectangular slab edges
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(340, 340), matteMat(groundCol, null, 0.96));
+  apron.rotation.x = -Math.PI / 2;
+  apron.position.y = -0.04;
+  apron.receiveShadow = true;
+  scene.add(apron);
+
+  const lit = moodKey === 'night';
+  if (mode === 'urban') {
+    // Distant T-junction skyline closing the street corridor horizon (-Z) and behind camera (+Z)
+    for (const [bx, bz, bw, bh] of [
+      [-10.0, -45, 11, 11.5], [1.5, -46, 12, 13.0], [13.0, -45, 11, 10.5],
+      [-14.5, -24, 9, 9.0], [14.5, -24, 9, 9.5],
+      [-14.5, -8, 9, 8.5], [14.5, -8, 9, 8.5],
+      [-10.5, 14, 10, 9.0], [10.5, 14, 10, 9.0], [0.0, 18, 12, 9.5],
+    ]) {
+      const b = buildStylizedBuilding(bw, bh, 7, brickTone, '#334155', lit);
+      b.position.set(bx, 0, bz);
+      scene.add(b);
+    }
+  } else {
+    // Undulating distant hills & clustered trees sealing off coastal/rural horizon edges
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const dist = 42 + (i % 3) * 6;
+      const hill = toonCyl(6.5, 9.5, 5.2 + (i % 3) * 2.2, 48, '#2D6A4F', null, false);
+      hill.position.set(Math.sin(a) * dist, 1.5, Math.cos(a) * dist);
+      scene.add(hill);
+    }
+  }
+}
+
 export async function buildEnvironment(envName, shot, scene, animatedPropsOut = null) {
   const env = (envName || 'intersection').toLowerCase();
   const moodKey = shot.mood || 'daylight';
 
   if (env === 'metaphor_cutaway') {
-    // Purpose-built clean stylized Visual Metaphor / Analogy Cutaway studio stage!
-    const gridTex = makePainterlyTex('metagrid', '#E2E8F0', '#CBD5E1', 'tile', 8);
+    // Purpose-built clean stylized Analogy Cutaway studio stage (NO hardcoded default props!)
+    const gridTex = makePainterlyTex('metagrid', '#E2E8F0', '#CBD5E1', 'tile', 10);
     const stageFloor = new THREE.Mesh(
-      new THREE.CircleGeometry(24, 36),
+      new THREE.CircleGeometry(120, 64),
       matteMat(shot.stage_color || '#E8EDF5', gridTex, 0.94)
     );
     stageFloor.rotation.x = -Math.PI / 2;
     stageFloor.receiveShadow = true;
     scene.add(stageFloor);
 
-    // Subtle graphic pedestal disc anchoring central metaphor assembly
-    const plinth = toonCyl(2.4, 2.6, 0.14, 28, '#F8FAFC');
+    // Smooth graphic plinth anchoring bespoke script analogy props
+    const plinth = toonCyl(2.4, 2.6, 0.14, 64, '#F8FAFC');
     plinth.position.y = 0.07;
     scene.add(plinth);
     scene.add(makeGroundContactShadow(2.75, 2.75, 0.45));
 
-    const stageSpot = new THREE.SpotLight('#FFF8EB', 8.0, 26, Math.PI / 4, 0.55, 1.2);
+    const stageSpot = new THREE.SpotLight('#FFF8EB', 7.5, 28, Math.PI / 4, 0.55, 1.2);
     stageSpot.position.set(2.5, 9.5, 6.0);
     stageSpot.castShadow = true;
     scene.add(stageSpot);
-
-    const mk = shot.metaphor_kind || (shot.props && shot.props.length ? null : 'balance_scale');
-    if (mk && animatedPropsOut) {
-      const mNode = await buildProp({
-        kind: mk,
-        pos: [0, 0.14, 0],
-        scale: shot.metaphor_scale || 1.25,
-        drift_speed: shot.drift_speed ?? 1.8,
-        tilt_from: shot.tilt_from ?? -0.30,
-        tilt_to: shot.tilt_to ?? 0.30,
-        fall_start: shot.fall_start ?? 0.25,
-      });
-      scene.add(mNode);
-      animatedPropsOut.push(mNode);
-    }
     return;
   }
 
   if (env === 'intersection' || env === 'road_chase') {
     const isAutumn = env === 'road_chase';
+    addExteriorHorizonEnclosure(scene, isAutumn ? '#6D8558' : '#7D8794', moodKey, isAutumn ? 'nature' : 'urban', '#8A6350');
     const roadTex = makePainterlyTex('asphalt', '#5C6573', '#3E4652', 'noise', 10);
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 90), matteMat('#626B7A', roadTex, 0.92));
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 96), matteMat('#626B7A', roadTex, 0.92));
     road.rotation.x = -Math.PI / 2; road.receiveShadow = true; scene.add(road);
 
     const stripeMat = toonMat('#F5C542');
@@ -119,11 +139,11 @@ export async function buildEnvironment(envName, shot, scene, animatedPropsOut = 
       }
     }
 
-    for (const fx of [-1.05, 1.08]) {
-      const bollard = toonCyl(0.11, 0.13, 0.82, 10, '#D97706');
-      bollard.position.set(fx, 0.41, 3.8); scene.add(bollard);
-      const band = toonCyl(0.115, 0.115, 0.14, 10, '#F8FAFC', null, false);
-      mountOnSurface(band, bollard, [0, 0.25, 0], false);
+    for (const fx of [-1.75, 1.78]) {
+      const bollard = toonCyl(0.11, 0.13, 0.72, 48, '#D97706');
+      bollard.position.set(fx, 0.36, 3.8); scene.add(bollard);
+      const band = toonCyl(0.115, 0.115, 0.12, 48, '#F8FAFC', null, false);
+      mountOnSurface(band, bollard, [0, 0.22, 0], false);
     }
     if (isAutumn) {
       for (const pz of [2.5, -1.5, -5.5]) {
@@ -228,6 +248,7 @@ export async function buildEnvironment(envName, shot, scene, animatedPropsOut = 
     const fgBox = buildTapedBox(1.05, 0.85, 1.05, '#B78552');
     fgBox.position.set(-2.3, 0, 4.5); scene.add(fgBox);
   } else if (env === 'alley_dumpster') {
+    addExteriorHorizonEnclosure(scene, '#756C63', moodKey, 'urban', '#8C4F3E');
     const cobTex = makePainterlyTex('cob', '#82786F', '#514A43', 'brick', 8);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 50), matteMat('#82786F', cobTex, 0.94));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
@@ -266,10 +287,10 @@ export async function buildEnvironment(envName, shot, scene, animatedPropsOut = 
     fgTrash.position.set(2.3, 0.45, 4.5); scene.add(fgTrash);
   } else if (env === 'home_hallway') {
     const woodTex = makePainterlyTex('oak', '#A66F41', '#694020', 'wood', 6);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(16, 22), matteMat('#A87042', woodTex, 0.90));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 32), matteMat('#A87042', woodTex, 0.90));
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-    addCornerAOStrip(scene, 0.25, 16, -4.05, -1.5);
-    addCornerAOStrip(scene, 0.25, 16, 4.05, -1.5);
+    addCornerAOStrip(scene, 0.25, 22, -4.05, -1.5);
+    addCornerAOStrip(scene, 0.25, 22, 4.05, -1.5);
 
     const rugBase = toonBox(2.4, 0.03, 7.6, '#B45309', makePainterlyTex('rug', '#B45309', '#78350F', 'tile', 3), true);
     rugBase.position.set(0.0, 0.02, -0.6); scene.add(rugBase);
@@ -277,10 +298,12 @@ export async function buildEnvironment(envName, shot, scene, animatedPropsOut = 
     rugTrim.position.set(0.0, 0.012, -0.6); scene.add(rugTrim);
 
     for (const sx of [-4.2, 4.2]) {
-      const w = toonBox(0.3, 6.8, 16, '#EADCCB', null, true); w.position.set(sx, 3.4, -1.5); scene.add(w);
-      const ws = toonBox(0.36, 1.9, 16, '#F5EFE4', null, true); ws.position.set(sx, 0.95, -1.5); scene.add(ws);
-      const bb = toonBox(0.40, 0.24, 16, '#D6CBB8', null, true); bb.position.set(sx, 0.12, -1.5); scene.add(bb);
+      const w = toonBox(0.3, 8.8, 28, '#EADCCB', null, true); w.position.set(sx, 4.4, 1.5); scene.add(w);
+      const ws = toonBox(0.36, 1.9, 28, '#F5EFE4', null, true); ws.position.set(sx, 0.95, 1.5); scene.add(ws);
+      const bb = toonBox(0.40, 0.24, 28, '#D6CBB8', null, true); bb.position.set(sx, 0.12, 1.5); scene.add(bb);
     }
+    const ceil = toonBox(9.4, 0.3, 28, '#DFD2C2', null, false); ceil.position.set(0, 8.8, 1.5); scene.add(ceil);
+    const rearWall = toonBox(9.4, 8.8, 0.3, '#EADCCB', null, false); rearWall.position.set(0, 4.4, 15.0); scene.add(rearWall);
 
     const roomBack = toonBox(10, 6.8, 0.3, '#DFCBB4', null, true);
     roomBack.position.set(0, 3.4, -12.0); scene.add(roomBack);
@@ -408,11 +431,12 @@ export async function buildEnvironment(envName, shot, scene, animatedPropsOut = 
       const post = toonBox(0.11, 0.85, 0.11, '#475569', null, true); post.position.set(sx, 0.42, 3.6); scene.add(post);
     }
   } else if (env === 'tropical_shore') {
+    addExteriorHorizonEnclosure(scene, '#2563EB', moodKey, 'nature', '#2E8B57');
     const sandTex = makePainterlyTex('sand', '#E5C78E', '#C4A060', 'noise', 8);
-    const sand = new THREE.Mesh(new THREE.PlaneGeometry(40, 36), matteMat('#E5C78E', sandTex, 0.94));
+    const sand = new THREE.Mesh(new THREE.PlaneGeometry(75, 48), matteMat('#E5C78E', sandTex, 0.94));
     sand.rotation.x = -Math.PI / 2; sand.receiveShadow = true; scene.add(sand);
-    const surf = new THREE.Mesh(new THREE.PlaneGeometry(50, 30, 24, 16), createStylizedWaterMaterial('#1E4E8C', '#38BDF8', '#FFFFFF'));
-    surf.rotation.x = -Math.PI / 2; surf.position.set(0, -0.05, -20); scene.add(surf);
+    const surf = new THREE.Mesh(new THREE.PlaneGeometry(160, 120, 48, 32), createStylizedWaterMaterial('#1E4E8C', '#38BDF8', '#FFFFFF'));
+    surf.rotation.x = -Math.PI / 2; surf.position.set(0, -0.03, -55); scene.add(surf);
 
     for (const [px, pz, sc] of [[-2.6, -2.5, 0.9], [2.4, -2.8, 1.0], [-0.4, -4.2, 0.85], [3.5, -1.5, 0.8]]) {
       const pt = buildPalmTree({ color: '#2E8B57' });
@@ -436,16 +460,18 @@ export async function buildEnvironment(envName, shot, scene, animatedPropsOut = 
     }
   } else if (env === 'clock_shop') {
     const oakTex = makePainterlyTex('shopoak', '#A6754B', '#734A28', 'wood', 6);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 22), matteMat('#A6754B', oakTex, 0.90));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 28), matteMat('#A6754B', oakTex, 0.90));
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
     addCornerAOStrip(scene, 14, 0.30, 0, -4.92);
 
-    const wall = toonBox(14, 7.2, 0.3, '#E8D8C3', makePainterlyTex('wp', '#E8D8C3', '#C9B398', 'brick', 4), true);
-    wall.position.set(0, 3.6, -5.2); scene.add(wall);
+    const wall = toonBox(14, 9.2, 0.3, '#E8D8C3', makePainterlyTex('wp', '#E8D8C3', '#C9B398', 'brick', 4), true);
+    wall.position.set(0, 4.6, -5.2); scene.add(wall);
     const wain = toonBox(14, 1.8, 0.34, '#7C4D2B', oakTex, true); wain.position.set(0, 0.9, -5.15); scene.add(wain);
     for (const sx of [-5.8, 5.8]) {
-      const sw = toonBox(0.3, 7.2, 16, '#DECBB3', null, true); sw.position.set(sx, 3.6, 0); scene.add(sw);
+      const sw = toonBox(0.3, 9.2, 24, '#DECBB3', null, true); sw.position.set(sx, 4.6, 3.0); scene.add(sw);
     }
+    const ceil = toonBox(14, 0.3, 24, '#C9B398', null, false); ceil.position.set(0, 9.2, 3.0); scene.add(ceil);
+    const backWall = toonBox(14, 9.2, 0.3, '#DECBB3', null, false); backWall.position.set(0, 4.6, 14.5); scene.add(backWall);
     const shopFill = new THREE.PointLight('#FFE7C2', 6.5, 18, 1.4); shopFill.position.set(0, 4.2, 2.2); scene.add(shopFill);
 
     const handPairs = [[-0.9, 1.2], [-1.8, 0.6], [1.1, -0.7], [-2.4, 2.1], [0.8, -2.0]];
@@ -459,85 +485,90 @@ export async function buildEnvironment(envName, shot, scene, animatedPropsOut = 
     const gfc1 = buildGrandfatherClock3D(); gfc1.position.set(-2.9, 0, -4.1); scene.add(gfc1);
     const gfc2 = buildGrandfatherClock3D(); gfc2.position.set(2.9, 0, -4.1); scene.add(gfc2);
 
-    // Anchor desk lamp onto low rear workbench parent
     const counter = toonBox(4.8, 0.86, 0.95, '#8B5A33', oakTex, true);
     counter.position.set(0, 0.43, -2.1); scene.add(counter);
-    const deskLampStem = toonCyl(0.03, 0.08, 0.34, 8, '#D97706');
+    const deskLampStem = toonCyl(0.03, 0.08, 0.34, 48, '#D97706');
     mountOnSurface(deskLampStem, counter, [-1.95, 0.43, 0], true);
-    const deskLamp = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.22, 10), toonMat('#166534'));
+    const deskLamp = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.22, 48), toonMat('#166534'));
     addToonOutline(deskLamp);
     mountOnSurface(deskLamp, deskLampStem, [0, 0.17, 0], true);
 
-    const fgCounter = toonBox(1.1, 0.72, 0.7, '#9A6338', oakTex, true);
-    fgCounter.position.set(-1.15, 0.36, 4.1); scene.add(fgCounter);
-    const fgBell = toonCyl(0.18, 0.24, 0.34, 10, '#EAB308');
-    fgBell.position.set(1.05, 0.17, 4.0); scene.add(fgBell);
+    // Move foreground counter corner & bell neatly to outer side edges so frames never clip hero feet
+    const fgCounter = toonBox(1.1, 0.68, 0.7, '#9A6338', oakTex, true);
+    fgCounter.position.set(-1.95, 0.34, 4.1); scene.add(fgCounter);
+    const fgBell = toonCyl(0.16, 0.22, 0.30, 48, '#EAB308');
+    fgBell.position.set(1.85, 0.15, 4.0); scene.add(fgBell);
   } else if (env === 'greenwich_observatory') {
+    addExteriorHorizonEnclosure(scene, '#4E7A46', moodKey, 'urban', '#8C3B31');
     const cobTex = makePainterlyTex('gcob', '#7D746B', '#4F4841', 'brick', 8);
-    const plaza = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), matteMat('#7D746B', cobTex, 0.94));
+    const plaza = new THREE.Mesh(new THREE.PlaneGeometry(54, 48), matteMat('#7D746B', cobTex, 0.94));
     plaza.rotation.x = -Math.PI / 2; plaza.receiveShadow = true; scene.add(plaza);
-    const lawn = new THREE.Mesh(new THREE.PlaneGeometry(40, 26), matteMat('#2E7D32', null, 0.94));
-    lawn.rotation.x = -Math.PI / 2; lawn.position.set(0, 0.01, -18); scene.add(lawn);
+    const lawn = new THREE.Mesh(new THREE.PlaneGeometry(75, 45), matteMat('#3B7A43', null, 0.94));
+    lawn.rotation.x = -Math.PI / 2; lawn.position.set(0, 0.01, -24); scene.add(lawn);
 
-    const facade = buildStylizedBuilding(9.2, 6.2, 4.2, '#A94438', '#334155', false);
+    const facade = buildStylizedBuilding(11.0, 6.4, 4.4, '#A94438', '#334155', false);
     facade.position.set(0, 0, -6.5); scene.add(facade);
-    const turret = toonBox(1.8, 2.2, 1.8, '#8C3B31', null, true); turret.position.set(0, 7.3, -6.5); scene.add(turret);
-    const tbMast = toonCyl(0.06, 0.08, 2.8, 8, '#1E293B'); tbMast.position.set(0, 9.6, -6.5); scene.add(tbMast);
-    const timeBall = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 12), toonMat('#DC2626'));
-    timeBall.position.set(0, 10.1, -6.5); addToonOutline(timeBall); scene.add(timeBall);
+    for (const wx of [-9.5, 9.5]) {
+      const wing = buildStylizedBuilding(7.5, 5.2, 4.0, '#96473D', '#334155', false);
+      wing.position.set(wx, 0, -7.2); scene.add(wing);
+    }
+    const turret = toonBox(1.8, 2.2, 1.8, '#8C3B31', null, true); turret.position.set(0, 7.5, -6.5); scene.add(turret);
+    const tbMast = toonCyl(0.06, 0.08, 2.8, 48, '#1E293B'); tbMast.position.set(0, 9.8, -6.5); scene.add(tbMast);
+    const timeBall = toonSphere(0.55, '#DC2626', null, true);
+    timeBall.position.set(0, 10.3, -6.5); scene.add(timeBall);
 
-    // Diegetic in-world carved building sign mounted physically on Observatory wall!
+    // Clear courtyard sign plaque anchored above gate clock
     const wallPlaque = await buildProp({
       kind: 'wall_sign',
       width: 3.6, height: 0.72,
       bg_color: '#1E293B', border_color: '#EAB308', frame_color: '#141414',
       lines: [{ text: 'ROYAL OBSERVATORY GREENWICH', size: 28, color: '#FAF6EB' }],
-      pos: [0, 5.25, -4.32],
+      pos: [0, 5.25, -4.22],
     });
     scene.add(wallPlaque);
 
     const gateClock = buildClockDialMesh(1.05, '#FAF6EB', '#1E293B');
-    gateClock.position.set(0, 2.9, -4.32); scene.add(gateClock);
-    for (const tx of [-6.8, 6.8]) {
-      const oak = buildStylizedTree('#2E7D32', false); oak.position.set(tx, 0, -4.5); scene.add(oak);
+    gateClock.position.set(0, 2.9, -4.22); scene.add(gateClock);
+    for (const tx of [-7.0, 7.0]) {
+      const oak = buildStylizedTree('#2E7D32', false); oak.position.set(tx, 0, -4.2); scene.add(oak);
     }
-    for (const gx of [-1.45, 1.45]) {
+    for (const gx of [-2.15, 2.15]) {
       const gPost = toonBox(0.32, 1.35, 0.32, '#1E293B', null, true); gPost.position.set(gx, 0.675, 4.1); scene.add(gPost);
-      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), toonMat('#EAB308'));
-      addToonOutline(finial);
+      const finial = toonSphere(0.18, '#EAB308', null, true);
       mountOnSurface(finial, gPost, [0, 0.675, 0], true);
     }
   } else if (env === 'london_street') {
+    addExteriorHorizonEnclosure(scene, '#6C6863', moodKey, 'urban', '#8C5E3A');
     const cobTex = makePainterlyTex('lcob', '#87837E', '#595550', 'brick', 9);
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 70), matteMat('#87837E', cobTex, 0.92));
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 96), matteMat('#87837E', cobTex, 0.92));
     road.rotation.x = -Math.PI / 2; road.receiveShadow = true; scene.add(road);
     for (const side of [-1, 1]) {
-      const sw = toonBox(14, 0.24, 70, '#9CA3AF', null, true); sw.position.set(side * 10.5, 0.12, -16); scene.add(sw);
+      const sw = toonBox(14, 0.24, 96, '#9CA3AF', null, true); sw.position.set(side * 10.5, 0.12, -20); scene.add(sw);
     }
     const bCols = ['#A94438', '#8C5E3A', '#5E7C9E', '#B47B48'];
-    for (let z = -4; z >= -34; z -= 8) {
+    for (let z = 6; z >= -38; z -= 8) {
       const bL = buildStylizedBuilding(5.2, 8.8, 5.5, bCols[Math.abs(z) % 4], '#334155', moodKey === 'night');
       bL.position.set(-7.6, 0.24, z); scene.add(bL);
       const bR = buildStylizedBuilding(5.2, 8.2, 5.5, bCols[(Math.abs(z) + 1) % 4], '#334155', moodKey === 'night');
       bR.position.set(7.6, 0.24, z); scene.add(bR);
     }
-    for (const lz of [-2, -12, -22]) {
-      const pole = toonCyl(0.08, 0.12, 4.8, 8, '#1E293B'); pole.position.set(-3.2, 2.4, lz); scene.add(pole);
+    for (const lz of [-2, -12, -22, -32]) {
+      const pole = toonCyl(0.08, 0.12, 4.8, 48, '#1E293B'); pole.position.set(-3.2, 2.4, lz); scene.add(pole);
       const lamp = toonBox(0.38, 0.52, 0.38, '#FDE047', null, true);
       mountOnSurface(lamp, pole, [0, 2.4, 0], true);
       if (shot.wires) {
-        const tPole = toonCyl(0.11, 0.15, 6.2, 8, '#785337'); tPole.position.set(2.8, 3.1, lz); scene.add(tPole);
+        const tPole = toonCyl(0.11, 0.15, 6.2, 48, '#785337'); tPole.position.set(2.8, 3.1, lz); scene.add(tPole);
         const cross = toonBox(1.8, 0.14, 0.14, '#785337', null, true);
         mountOnSurface(cross, tPole, [0, 2.5, 0], false);
       }
     }
     if (shot.wires) {
       for (const wx of [2.2, 2.8, 3.4]) {
-        const wire = toonBox(0.04, 0.04, 42, '#EA580C', null, false); wire.position.set(wx, 5.65, -15); scene.add(wire);
+        const wire = toonBox(0.04, 0.04, 52, '#EA580C', null, false); wire.position.set(wx, 5.65, -18); scene.add(wire);
       }
     }
     if (shot.podium) {
-      const podGroup = new THREE.Group(); podGroup.position.set(0, 0, 0.98);
+      const podGroup = new THREE.Group(); podGroup.position.set(0, 0, 1.30);
       const podBase = toonBox(0.76, 0.12, 0.56, '#3B2314', null, true); podBase.position.y = 0.06; podGroup.add(podBase);
       const podBody = toonBox(0.58, 0.72, 0.42, '#6E4423', null, true); podBody.position.y = 0.46; podGroup.add(podBody);
       const podDesk = toonBox(0.72, 0.08, 0.48, '#D97706', null, true); podDesk.position.y = 0.84; podDesk.rotation.x = 0.14; podGroup.add(podDesk);
@@ -545,11 +576,12 @@ export async function buildEnvironment(envName, shot, scene, animatedPropsOut = 
       podGroup.add(makeGroundContactShadow(0.55, 0.42, 0.68));
       scene.add(podGroup);
     }
-    const fgBol = toonCyl(0.16, 0.20, 0.85, 10, '#334155'); fgBol.position.set(-1.35, 0.425, 4.0); scene.add(fgBol);
-    const fgCurb = toonBox(8, 0.20, 0.5, '#9CA3AF', null, true); fgCurb.position.set(0, 0.10, 4.2); scene.add(fgCurb);
+    const fgBol = toonCyl(0.16, 0.20, 0.72, 48, '#334155'); fgBol.position.set(-1.95, 0.36, 4.0); scene.add(fgBol);
+    const fgCurb = toonBox(8, 0.16, 0.45, '#9CA3AF', null, true); fgCurb.position.set(0, 0.08, 4.25); scene.add(fgCurb);
   } else {
+    addExteriorHorizonEnclosure(scene, '#6B4E37', moodKey, 'nature', '#4A7C44');
     const mudTex = makePainterlyTex('mud', '#6B4E37', '#4A3321', 'noise', 8);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(50, 50), matteMat('#6B4E37', mudTex, 0.95));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(75, 75), matteMat('#6B4E37', mudTex, 0.95));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
     for (let i = -3; i <= 3; i++) {
       const t = buildStylizedTree('#4A7C44', env === 'battlefield_trench');

@@ -94,20 +94,43 @@ def verify_captions_and_tts(aa: dict[str, Any], video_dur: float) -> list[str]:
     return issues
 
 
-def check_frame_luma(vp: Path, dur: float) -> list[str]:
+def check_frame_luma(vp: Path, dur: float, sb: dict[str, Any] | None = None) -> list[str]:
     issues: list[str] = []
     w, h = 108, 192
-    for t_frac in (0.15, 0.50, 0.85, max(0.0, min(0.99, (dur - 0.15) / max(dur, 0.2)))):
-        ts = round(dur * t_frac, 3)
+    samples: list[tuple[float, str, bool]] = []
+    shots = (sb or {}).get("shots") or []
+    if shots:
+        for s in shots:
+            s0, s1 = float(s.get("start", 0.0)), float(s.get("end", 0.0))
+            mid = min(max(0.05, (s0 + s1) * 0.5), max(0.05, dur - 0.10))
+            is_sil = s.get("silhouette") is True or str(s.get("framing", "")).upper() == "SILHOUETTE"
+            samples.append((round(mid, 3), str(s.get("id", "?")), is_sil))
+    else:
+        for t_frac in (0.15, 0.50, 0.85, max(0.0, min(0.99, (dur - 0.15) / max(dur, 0.2)))):
+            samples.append((round(dur * t_frac, 3), f"t={t_frac:.2f}", False))
+
+    for ts, label, is_sil in samples:
         cmd = [
             "ffmpeg", "-v", "error", "-ss", str(ts), "-i", str(vp),
             "-vframes", "1", "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
         ]
         proc = subprocess.run(cmd, capture_output=True, check=False)
         if proc.returncode == 0 and proc.stdout:
-            mean_luma = float(np.mean(np.frombuffer(proc.stdout, dtype=np.uint8)))
+            arr = np.frombuffer(proc.stdout, dtype=np.uint8).reshape((h, w))
+            mean_luma = float(np.mean(arr))
+            roi = arr[int(h * 0.24):int(h * 0.72), int(w * 0.18):int(w * 0.82)]
+            roi_mean = float(np.mean(roi))
+            roi_p95 = float(np.percentile(roi, 95))
             if mean_luma < 8.0:
-                issues.append(f"Near-black dead frame detected at {ts:.2f}s (mean luma {mean_luma:.1f}/255).")
+                issues.append(f"Near-black dead frame detected in {label} at {ts:.2f}s (mean luma {mean_luma:.1f}/255).")
+            elif not is_sil and (roi_mean < 16.0 or roi_p95 < 42.0):
+                issues.append(
+                    f"Crushed dark subject ROI in {label} at {ts:.2f}s (roi_mean={roi_mean:.1f}, roi_p95={roi_p95:.1f}/255)."
+                )
+            elif is_sil and roi_p95 < 70.0:
+                issues.append(
+                    f"Silhouette shot {label} at {ts:.2f}s lacks readable rim/backdrop contrast (roi_p95={roi_p95:.1f} < 70)."
+                )
     return issues
 
 
@@ -183,10 +206,12 @@ def verify(
         f"trailing_dead_silence={audio_stats['trailing_dead_silence_sec']}s"
     )
 
+    sb_file = Path(storyboard_path) if storyboard_path else (vp.parent / "storyboard.json")
+    sb_data = json.loads(sb_file.read_text(encoding="utf-8")) if sb_file.exists() else None
     issues = list(audio_stats["issues"])
     if aa:
         issues.extend(verify_captions_and_tts(aa, dur))
-    issues.extend(check_frame_luma(vp, dur))
+    issues.extend(check_frame_luma(vp, dur, sb_data))
 
     # Extract 8 evenly spaced frames into a 4x2 contact sheet
     Path(sheet_out).parent.mkdir(parents=True, exist_ok=True)
@@ -201,7 +226,6 @@ def verify(
     )
     print(f"Contact sheet -> {sheet_out}")
 
-    sb_file = Path(storyboard_path) if storyboard_path else (vp.parent / "storyboard.json")
     sheet_all = Path(all_shots_sheet) if all_shots_sheet else (vp.parent / "all_shots_sheet.jpg")
     if sb_file.exists():
         r_num, r_den = (str(v0.get("r_frame_rate", "30/1")).split("/") + ["1"])[:2]
