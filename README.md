@@ -1,18 +1,18 @@
 # Stickman 3D Shorts — Antigravity Skill
 
-Turn **a single uploaded Gemini TTS narration audio file** into a finished `1080x1920` (`9:16`, `30 fps`) vertical animated Short rendered inside a **unified stylized 3D WebGL scene graph** (Three.js `MeshToonMaterial` + `#141414` cartoon prop outlines + self-lit 2D cel-shaded stick-figure rigs with subtle rim glow) driven directly by word-aligned speech timings, CC0 Foley SFX, 3 contrasting music phases, and global uninterrupted `1–3` word captions.
+Turn **a single uploaded Gemini TTS narration audio file** into a finished `1080x1920` (`9:16`, `30 fps`) vertical animated Short rendered inside a **unified stylized 3D WebGL scene graph** (Three.js `MeshToonMaterial` + `#141414` cartoon prop outlines + crisp 2D cel-shaded stick-figure rigs) driven directly by word-aligned speech timings, CC0 Foley SFX, 3 contrasting music phases, and global uninterrupted `1–3` word captions.
 
 ---
 
 ## Key Features
 
 - **Unified 3D/2.5D Hybrid Engine (`engine/renderer.html` + `render_video.mjs`)**
-  - **Cohesive Toon Aesthetic (Zero AI Photo Clash or Plastic Glare):** All environments (`intersection`, `road_chase`, `car_trunk_interior`, `storage_unit`, `alley_dumpster`, `home_hallway`, `forensics_lab`, `battlefield_trench`) use 4-band `MeshToonMaterial` + matte high-roughness (`>= 0.85`, `metalness: 0`) procedural painterly textures with `#141414` `EdgesGeometry` ink outlines on hero 3D props.
-  - **Upgraded Hero Props & `.glb` Support:** Beveled outlined cars with recessed cabins, translucent tinted glass, drivers seated physically inside behind windows, spinning wheels (`move_to || to`), 3-lamp circular traffic signals (`red`/`yellow`/`green`), rich 5–6+ prop interiors (rugs, racks, boxes, X-ray lightboxes, plants, lamps), plus `GLTFLoader` support for local `.glb` props placed in `assets/models/`.
+  - **Cohesive Toon Aesthetic (Zero AI Photo Clash or Plastic Glare):** All environments (`intersection`, `road_chase`, `car_trunk_interior`, `storage_unit`, `alley_dumpster`, `home_hallway`, `forensics_lab`, `battlefield_trench`, `ocean_warship`, `warship_deck`, `tropical_shore`, `sky_aerial`) use 4-band `MeshToonMaterial` + matte high-roughness (`>= 0.85`, `metalness: 0`) procedural painterly textures with `#141414` `EdgesGeometry` ink outlines on hero 3D props.
+  - **Upgraded Hero Props & `.glb` Support:** Beveled outlined cars with interior drivers behind translucent tinted glass & spinning wheels, WW2 warships (`warship_3d` w/ progressive foliage camo `0–3`), monoplanes (`plane_3d`), palm trees, island domes, 3-lamp circular traffic signals, rich 5–6+ prop interiors, plus `GLTFLoader` support for local `.glb` props placed in `assets/models/`.
   - **Mandatory 3-Layer Spatial Depth & Safe Framing:** Every shot layers a Foreground Occluder, Midground Action Plane with grounded contact shadows, and Background World/Sky Dome while keeping active characters cleanly inside `X = 18%–82%`.
 
-- **Self-Lit 2D Cel-Shaded Character Rigs**
-  - Thick `#141414` charcoal outlines, warm-ivory shaded heads with subtle feathered outer rim glow for dark/night readability, `>= 3` costume details per outfit (`police`, `scientist`, `suit`, `hoodie`, `soldier_*`, `general_officer`), curved quadratic-bezier limbs with endpoint-attached gripping hands & props, breathing, blinking, and motion smear arcs.
+- **Crisp 2D Cel-Shaded Character Rigs**
+  - Thick `#141414` charcoal outlines, warm-ivory `#FAF6EB` shaded heads with directional crescent shadows (no fuzzy outer halo), `>= 3` costume details per outfit (`police`, `scientist`, `suit`, `hoodie`, `soldier_*`, `general_officer`, `navy_captain`, `navy_sailor`), curved quadratic-bezier limbs with endpoint-attached gripping hands & props, breathing, blinking, and motion smear arcs.
   - **12 Swappable Face Expressions:** `neutral`, `smug_side_eye`, `smug_closed_eyes`, `gritting_teeth`, `sweating_nervous`, `shocked_wide`, `angry_yell`, `squint_suspicious`, `happy_laugh`, `shrug_confused`, `anime_locked_in_glint`, `fuming_rage`.
 
 - **Fast Dynamic Pacing, Camera Grammar & Visual Gags**

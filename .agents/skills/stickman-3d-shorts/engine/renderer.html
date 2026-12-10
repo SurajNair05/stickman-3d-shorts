@@ -655,6 +655,189 @@ function buildTapedBox(w, h, d, col = '#C69766') {
   return g;
 }
 
+function buildPalmTree(p) {
+  const g = new THREE.Group();
+  const barkTex = makePainterlyTex('pbark', '#9C6B43', '#6E4728', 'wood', 2);
+  const segs = 6;
+  for (let i = 0; i < segs; i++) {
+    const t0 = i / segs;
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(lerp(0.24, 0.13, t0), lerp(0.28, 0.16, t0), 0.72, 9), toonMat('#9C6B43', barkTex));
+    cyl.position.set(Math.sin(t0 * 1.1) * 0.35, 0.35 + i * 0.62, 0);
+    cyl.rotation.z = -Math.cos(t0 * 0.9) * 0.12;
+    cyl.castShadow = true; addOutline(cyl, 30); g.add(cyl);
+  }
+  const topX = Math.sin(1.0) * 0.35, topY = 0.35 + segs * 0.62 - 0.15;
+  const frondMat = toonMat(p.color || '#2E8B57');
+  for (let f = 0; f < 6; f++) {
+    const a = (f / 6) * Math.PI * 2 + 0.3;
+    const fg = new THREE.Group();
+    fg.position.set(topX, topY, 0);
+    fg.rotation.y = a;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 0.48), frondMat);
+    leaf.position.set(0.88, 0.10, 0); leaf.rotation.z = -0.26;
+    leaf.castShadow = true; addOutline(leaf, 30); fg.add(leaf);
+    g.add(fg);
+  }
+  for (const [cx, cz] of [[0.14, 0.12], [-0.12, -0.14]]) {
+    const nut = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), toonMat('#4D321C'));
+    nut.position.set(topX + cx, topY - 0.18, cz); addOutline(nut, 35); g.add(nut);
+  }
+  return g;
+}
+
+function buildIslandDome(p) {
+  const g = new THREE.Group();
+  const r = p.radius || 2.8;
+  const sand = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r * 1.12, 0.42, 16), toonMat('#E5C78E'));
+  sand.position.y = 0.21; sand.receiveShadow = true; addOutline(sand, 32); g.add(sand);
+  const hill = new THREE.Mesh(new THREE.DodecahedronGeometry(r * 0.72, 1), toonMat('#2E8B57', makePainterlyTex('isl', '#2E8B57', '#1B5E3A', 'noise', 2)));
+  hill.scale.set(1.0, 0.68, 0.95); hill.position.y = 0.62; hill.castShadow = true; addOutline(hill, 36); g.add(hill);
+  const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(r * 0.42, 1), toonMat('#4CAF50'));
+  crown.position.set(0.15, 1.35, -0.1); addOutline(crown, 36); g.add(crown);
+  for (const [px, pz, sc] of [[-0.45, 0.25, 0.48], [0.55, -0.25, 0.44]]) {
+    const pt = buildPalmTree({ color: '#3CA368' });
+    pt.scale.setScalar(sc); pt.position.set(px, 0.95, pz); g.add(pt);
+  }
+  return g;
+}
+
+function buildWarship3D(p) {
+  const g = new THREE.Group();
+  const rock = p.rock_paint === true;
+  const camo = Number(p.camo_level ?? 0);
+  const hullCol = rock ? '#6D6862' : (p.color || '#8596AB');
+  const hullTex = makePainterlyTex(rock ? 'rockhull' : 'stlhull', hullCol, rock ? '#44403C' : '#526275', 'noise', 3);
+
+  // Sculpted tapered naval hull (+X = bow) with crisp portholes along hull side!
+  const shape = new THREE.Shape();
+  shape.moveTo(-4.4, -1.05); shape.lineTo(2.4, -1.05);
+  shape.quadraticCurveTo(4.1, -0.75, 4.9, 0.0);
+  shape.quadraticCurveTo(4.1, 0.75, 2.4, 1.05);
+  shape.lineTo(-4.4, 1.05); shape.closePath();
+  const hullGeo = new THREE.ExtrudeGeometry(shape, { depth: 1.35, bevelEnabled: true, bevelThickness: 0.10, bevelSize: 0.08, bevelSegments: 2 });
+  hullGeo.rotateX(Math.PI / 2);
+  hullGeo.translate(0, 1.35, 0);
+  const hull = new THREE.Mesh(hullGeo, toonMat(hullCol, hullTex));
+  hull.castShadow = true; hull.receiveShadow = true; addOutline(hull, 26); g.add(hull);
+  if (!rock) {
+    const wl = toonBox(7.8, 0.22, 2.16, '#DC2626', null, false);
+    wl.position.set(-0.3, 0.16, 0); g.add(wl);
+    for (const px of [-2.4, -1.1, 0.2, 1.5]) {
+      for (const pz of [-1.08, 1.08]) {
+        const ph = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 10), toonMat('#E2E8F0'));
+        ph.rotation.x = Math.PI / 2; ph.position.set(px, 0.95, pz); addOutline(ph, 35); g.add(ph);
+      }
+    }
+  }
+
+  // Main deck + bridge superstructure + funnel + mast
+  const deck = toonBox(7.2, 0.16, 1.85, rock ? '#57534E' : '#475569', null, true);
+  deck.position.set(-0.4, 1.48, 0); g.add(deck);
+  const bridge = toonBox(2.2, 1.45, 1.45, hullCol, hullTex, true);
+  bridge.position.set(-0.6, 2.25, 0); g.add(bridge);
+  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 1.4, 12), toonMat('#334155'));
+  funnel.position.set(-1.95, 2.4, 0); addOutline(funnel, 28); g.add(funnel);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 2.8, 8), toonMat('#1E293B'));
+  mast.position.set(-0.3, 3.8, 0); g.add(mast);
+
+  // Fore & Aft naval cannon turrets + twin barrels
+  for (const tx of [2.1, -3.2]) {
+    const tur = toonBox(0.85, 0.55, 0.85, hullCol, null, true);
+    tur.position.set(tx, 1.78, 0); g.add(tur);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 1.35, 8), toonMat('#1E293B'));
+    bar.rotation.z = tx > 0 ? -Math.PI / 2 + 0.12 : Math.PI / 2 - 0.12;
+    bar.position.set(tx + (tx > 0 ? 0.72 : -0.72), 1.86, 0);
+    addOutline(bar, 28); g.add(bar);
+  }
+
+  // Progressive Leafy Island Camouflage (camo_level 1..3)!
+  if (camo >= 1) {
+    // Camo 1: one comical small bush sticking awkwardly off fore turret
+    const bush1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68, 1), toonMat('#3CA368'));
+    bush1.position.set(2.15, 2.38, 0); addOutline(bush1, 35); g.add(bush1);
+  }
+  if (camo >= 2) {
+    for (const [bx, by, bz, r] of [[0.6, 1.9, 0.4, 0.95], [0.8, 1.9, -0.5, 0.9], [-2.0, 2.0, 0.3, 1.05], [-3.1, 2.0, 0, 0.95]]) {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), toonMat('#2E8B57'));
+      m.position.set(bx, by, bz); addOutline(m, 36); g.add(m);
+    }
+  }
+  if (camo >= 3) {
+    // Total Island Transformation: dense jungle foliage canopy enveloping hull + crown palms!
+    const fTex = makePainterlyTex('camoisl', '#2E8B57', '#1B5E3A', 'noise', 2);
+    for (const [bx, by, bz, r, col] of [
+      [-0.5, 2.8, 0, 1.85, '#2E8B57'],
+      [1.7, 2.0, 0.25, 1.45, '#3CA368'],
+      [-2.4, 2.2, -0.2, 1.55, '#2E8B57'],
+      [3.3, 1.7, 0, 1.15, '#4CAF50'],
+      [-3.8, 1.75, 0.1, 1.15, '#3CA368'],
+      [-0.6, 3.6, 0.2, 1.25, '#4CAF50'],
+    ]) {
+      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), toonMat(col, fTex));
+      b.scale.set(1.1, 0.85, 1.05); b.position.set(bx, by, bz); addOutline(b, 38); g.add(b);
+    }
+    for (const [px, py, pz, sc] of [[0.9, 2.2, 0.3, 0.55], [-0.8, 3.2, -0.2, 0.62], [-2.5, 2.3, 0.2, 0.50]]) {
+      const pt = buildPalmTree({ color: '#4CAF50' });
+      pt.scale.setScalar(sc); pt.position.set(px, py, pz); g.add(pt);
+    }
+  }
+
+  // White bow wake triangle (only when moving / not anchored)
+  if (!p.still) {
+    const wake = toonBox(1.8, 0.04, 1.6, '#E2E8F0', null, false);
+    wake.rotation.y = Math.PI / 4; wake.position.set(4.5, 0.05, 0); g.add(wake);
+  }
+
+  const dest = p.move_to || p.to;
+  if (dest && p.pos && !p.rot) {
+    const dx = dest[0] - p.pos[0], dz = dest[2] - p.pos[2];
+    if (Math.hypot(dx, dz) > 0.05) g.rotation.y = Math.atan2(-dz, dx);
+  }
+  return g;
+}
+
+function buildPlane3D(p) {
+  const g = new THREE.Group();
+  const col = p.color || '#6B7280';
+  // Fuselage along +X nose
+  const fuse = toonBox(2.9, 0.58, 0.58, col, null, true);
+  g.add(fuse);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 10), toonMat('#334155'));
+  nose.rotation.z = -Math.PI / 2; nose.position.set(1.85, 0, 0); addOutline(nose, 30); g.add(nose);
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.34, 0.44), glassMat('#BAE6FD', 0.48));
+  canopy.position.set(0.25, 0.42, 0); addOutline(canopy, 30); g.add(canopy);
+  // Swept wings + crimson Hinomaru roundels
+  const wing = toonBox(1.05, 0.10, 4.4, col, null, true);
+  wing.position.set(0.35, -0.05, 0); g.add(wing);
+  const tailW = toonBox(0.55, 0.08, 1.55, col, null, true);
+  tailW.position.set(-1.35, 0.08, 0); g.add(tailW);
+  const vFin = toonBox(0.65, 0.72, 0.08, col, null, true);
+  vFin.position.set(-1.35, 0.45, 0); g.add(vFin);
+  const redMat = new THREE.MeshBasicMaterial({ color: '#DC2626' });
+  for (const wz of [-1.45, 1.45]) {
+    const r = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.13, 14), redMat);
+    r.position.set(0.35, -0.04, wz); g.add(r);
+  }
+  const fRed = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.62, 14), redMat);
+  fRed.rotation.x = Math.PI / 2; fRed.position.set(-0.55, 0.02, 0); g.add(fRed);
+
+  // Spinning Propeller Assembly
+  const propG = new THREE.Group();
+  propG.position.set(2.30, 0, 0);
+  const blade1 = toonBox(0.06, 1.45, 0.14, '#1E293B', null, false);
+  const blade2 = toonBox(0.06, 0.14, 1.45, '#1E293B', null, false);
+  propG.add(blade1, blade2);
+  g.add(propG);
+  g.userData.propeller = propG;
+
+  const dest = p.move_to || p.to;
+  if (dest && p.pos && !p.rot) {
+    const dx = dest[0] - p.pos[0], dz = dest[2] - p.pos[2];
+    if (Math.hypot(dx, dz) > 0.05) g.rotation.y = Math.atan2(-dz, dx);
+  }
+  return g;
+}
+
 async function buildProp(p) {
   const g = new THREE.Group();
   const kind = (p.kind || 'box').toLowerCase();
@@ -686,6 +869,27 @@ async function buildProp(p) {
     g.userData.wheels = car.userData.wheels || [];
   } else if (kind === 'tree' || kind === 'dead_tree') {
     g.add(buildStylizedTree(p.color || '#3E7B42', kind === 'dead_tree'));
+  } else if (kind === 'palm_tree') {
+    g.add(buildPalmTree(p));
+  } else if (kind === 'island_dome') {
+    g.add(buildIslandDome(p));
+  } else if (kind === 'warship_3d') {
+    g.add(buildWarship3D(p));
+    if (!p.freeze) g.userData.bob = true;
+  } else if (kind === 'plane_3d') {
+    const pl = buildPlane3D(p);
+    g.add(pl);
+    g.userData.propeller = pl.userData.propeller;
+  } else if (kind === 'shadow_wing') {
+    // Ground-projected dark bomber silhouette shadow crossing deck/sea!
+    const sg = new THREE.Group();
+    const sMat = new THREE.MeshBasicMaterial({ color: '#0F172A', transparent: true, opacity: 0.48, depthWrite: false });
+    const fSh = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.04, 0.9), sMat);
+    const wSh = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.04, 6.4), sMat);
+    const tSh = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 2.2), sMat); tSh.position.x = -1.6;
+    sg.add(fSh, wSh, tSh); g.add(sg);
+    const dest = p.move_to || p.to;
+    if (dest && p.pos && !p.rot) g.rotation.y = Math.atan2(-(dest[2] - p.pos[2]), dest[0] - p.pos[0]);
   } else if (kind === 'crate') {
     g.add(buildTapedBox(0.95, 0.95, 0.95, col));
   } else if (kind === 'sandbag_wall') {
@@ -1056,6 +1260,153 @@ async function buildEnvironment(envName, shot, scene) {
     // FOREGROUND OCCLUDER: Lab cart edge in bottom-left foreground
     const fgCounter = toonBox(2.4, 1.15, 1.2, '#64748B', null, true);
     fgCounter.position.set(-2.3, 0.58, 4.6); scene.add(fgCounter);
+  } else if (env === 'ocean_warship') {
+    const seaTex = makePainterlyTex('sea', '#1E4E8C', '#163A6B', 'noise', 12);
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), matteMat('#1E4E8C', seaTex, 0.92));
+    sea.rotation.x = -Math.PI / 2; sea.receiveShadow = true; scene.add(sea);
+    for (let wz = -18; wz <= 14; wz += 6) {
+      const foam = toonBox(48, 0.05, 0.25, '#93C5FD', null, false);
+      foam.position.set((wz % 12) - 4, 0.03, wz); scene.add(foam);
+    }
+    if (shot.harbor) {
+      // Australian Port Pier + Striped Lighthouse in background right!
+      const pier = toonBox(12, 1.2, 4.5, '#785337', makePainterlyTex('pier', '#785337', '#4A2F1B', 'wood', 3), true);
+      pier.position.set(5.5, 0.6, -9.5); scene.add(pier);
+      for (let py = 0; py < 4; py++) {
+        const ring = new THREE.Mesh(new THREE.CylinderGeometry(lerp(0.85, 0.52, py / 4), lerp(0.95, 0.60, py / 4), 1.3, 14), toonMat(py % 2 === 0 ? '#DC2626' : '#F8FAFC'));
+        ring.position.set(3.8, 1.85 + py * 1.3, -9.2); addOutline(ring, 30); scene.add(ring);
+      }
+      const lTop = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.6, 12), new THREE.MeshBasicMaterial({ color: '#FEF08A' }));
+      lTop.position.set(3.8, 6.7, -9.2); scene.add(lTop);
+    } else {
+      for (const [ix, iz, sc] of [[-12, -26, 2.2], [11, -30, 2.6], [-2, -38, 3.0]]) {
+        const isl = buildIslandDome({ radius: 2.6 });
+        isl.scale.setScalar(sc); isl.position.set(ix, 0, iz); scene.add(isl);
+      }
+    }
+    // FOREGROUND OCCLUDER: Stylized ocean wave swell + foreground rock/post buoys in corners
+    const swell = toonBox(22, 0.45, 0.9, '#2563EB', null, true);
+    swell.position.set(0, 0.20, 5.2); scene.add(swell);
+    for (const [bx, bz] of [[-1.6, 4.7], [1.65, 4.8]]) {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 0), toonMat('#334155'));
+      rock.position.set(bx, 0.28, bz); addOutline(rock, 30); scene.add(rock);
+    }
+  } else if (env === 'warship_deck') {
+    // Rich Steel Foredeck Stage + Turret Gun + Bridge House + Rope Coils + Paint Buckets + Railing Occluder!
+    const rock = shot.rock_paint === true;
+    const camo = Number(shot.camo_level ?? 0);
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), matteMat('#1E4E8C', makePainterlyTex('dsea', '#1E4E8C', '#163A6B', 'noise', 10), 0.92));
+    sea.rotation.x = -Math.PI / 2; sea.position.y = -1.6; scene.add(sea);
+
+    const hullCol = rock ? '#6D6862' : '#7D8B9D';
+    const deck = toonBox(12, 1.8, 12, '#6B7787', makePainterlyTex('dck', '#6B7787', '#475569', 'wood', 4), true);
+    deck.position.set(0, -0.9, 0); scene.add(deck);
+
+    // Rich Bridge Superstructure: upper bridge tier, doorway hatch, brass portholes, smokestack & signal mast!
+    const bridge = toonBox(5.2, 4.2, 2.4, hullCol, null, true);
+    bridge.position.set(-1.2, 2.1, -3.6); scene.add(bridge);
+    const upperBridge = toonBox(3.4, 1.4, 2.0, hullCol, null, true);
+    upperBridge.position.set(-1.2, 4.8, -3.7); scene.add(upperBridge);
+    const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 2.6, 8), toonMat('#334155'));
+    mastPole.position.set(-1.2, 6.2, -3.7); scene.add(mastPole);
+    const hatchDoor = toonBox(0.95, 1.9, 0.14, '#475569', null, true);
+    hatchDoor.position.set(-2.4, 0.98, -2.36); scene.add(hatchDoor);
+    for (const px of [-0.6, 0.3]) {
+      const phRim = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.12, 12), toonMat('#FACC15'));
+      phRim.rotation.x = Math.PI / 2; phRim.position.set(px, 2.55, -2.38); addOutline(phRim, 30); scene.add(phRim);
+      const phGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12), glassMat('#BAE6FD', 0.65));
+      phGlass.rotation.x = Math.PI / 2; phGlass.position.set(px, 2.55, -2.36); scene.add(phGlass);
+    }
+    const winBar = toonBox(3.8, 0.65, 0.12, '#1E293B', null, true);
+    winBar.position.set(-1.2, 3.45, -2.36); scene.add(winBar);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.11, 8, 14), toonMat('#EA580C'));
+    ring.position.set(0.6, 1.5, -2.35); addOutline(ring, 30); scene.add(ring);
+
+    // Steel Deck Cannon Turret on right-rear (-Z)
+    const tur = toonBox(1.8, 1.15, 1.8, hullCol, null, true);
+    tur.position.set(1.65, 0.58, -1.6); scene.add(tur);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 2.4, 10), toonMat('#1E293B'));
+    bar.rotation.x = Math.PI / 2 - 0.18; bar.position.set(1.65, 0.92, -0.35); addOutline(bar, 28); scene.add(bar);
+
+    // Progressive Jungle Foliage draped across bridge, rail & gun barrels (camo_level 1..3)!
+    if (camo >= 1) {
+      const b = new THREE.Mesh(new THREE.DodecahedronGeometry(0.55, 1), toonMat('#3CA368'));
+      b.position.set(0.8, 0.72, 2.6); addOutline(b, 34); scene.add(b);
+    }
+    if (camo >= 2) {
+      for (const [fx, fy, fz, r] of [[1.65, 1.45, -1.2, 1.35], [1.2, 1.0, -0.4, 0.95], [-2.2, 1.1, -1.5, 1.15]]) {
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), toonMat('#2E8B57'));
+        bush.position.set(fx, fy, fz); addOutline(bush, 35); scene.add(bush);
+      }
+    }
+    if (camo >= 3) {
+      for (const [fx, fy, fz, sc] of [[-2.4, 0, -2.4, 0.85], [2.4, 0.4, -2.5, 0.9], [0.2, 0, -3.0, 0.8]]) {
+        const pt = buildPalmTree({ color: '#4CAF50' });
+        pt.scale.setScalar(sc); pt.position.set(fx, fy, fz); scene.add(pt);
+      }
+      for (const [mx, my, mz, r] of [[-1.6, 0.7, 0.8, 0.75], [1.8, 0.75, 0.9, 0.82], [-2.6, 2.4, -2.2, 1.35]]) {
+        const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), toonMat('#3CA368'));
+        m.position.set(mx, my, mz); addOutline(m, 35); scene.add(m);
+      }
+    }
+
+    // Paint cans + brushes & Wooden crate on deck
+    const crate = buildTapedBox(0.95, 0.85, 0.95, '#8C6239');
+    crate.position.set(-2.3, 0, -0.6); scene.add(crate);
+    const pCan = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.45, 12), toonMat('#94A3B8'));
+    pCan.position.set(2.2, 0.22, 1.2); addOutline(pCan, 30); scene.add(pCan);
+
+    // FOREGROUND OCCLUDER: Navy safety rail stanchions + coiled rope + bollard in front!
+    const topRail = toonBox(9.0, 0.09, 0.09, '#CBD5E1', null, true);
+    topRail.position.set(0, 0.78, 3.6); scene.add(topRail);
+    for (const sx of [-1.4, 0.0, 1.4]) {
+      const post = toonBox(0.11, 0.85, 0.11, '#475569', null, true);
+      post.position.set(sx, 0.42, 3.6); scene.add(post);
+    }
+    const fgRope = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.10, 8, 14), toonMat('#C2A882'));
+    fgRope.rotation.x = Math.PI / 2; fgRope.position.set(-1.1, 0.10, 3.3); addOutline(fgRope, 32); scene.add(fgRope);
+  } else if (env === 'tropical_shore') {
+    const sandTex = makePainterlyTex('sand', '#E5C78E', '#C4A060', 'noise', 8);
+    const sand = new THREE.Mesh(new THREE.PlaneGeometry(40, 36), matteMat('#E5C78E', sandTex, 0.94));
+    sand.rotation.x = -Math.PI / 2; sand.receiveShadow = true; scene.add(sand);
+    const surf = new THREE.Mesh(new THREE.PlaneGeometry(50, 30), matteMat('#2563EB', null, 0.90));
+    surf.rotation.x = -Math.PI / 2; surf.position.set(0, -0.05, -20); scene.add(surf);
+
+    for (const [px, pz, sc] of [[-2.6, -2.5, 0.9], [2.4, -2.8, 1.0], [-0.4, -4.2, 0.85], [3.5, -1.5, 0.8], [-3.8, -1.2, 0.95]]) {
+      const pt = buildPalmTree({ color: '#2E8B57' });
+      pt.scale.setScalar(sc); pt.position.set(px, 0, pz); scene.add(pt);
+    }
+    // Offshore anchored warship silhouette in background bay
+    const bgShip = buildWarship3D({ color: '#64748B', still: true });
+    bgShip.scale.setScalar(0.55); bgShip.rotation.y = 0.25; bgShip.position.set(-3.2, -0.2, -16); scene.add(bgShip);
+
+    // FOREGROUND OCCLUDER: Freshly cut tree stump & chopped palm logs in bottom corners!
+    const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.40, 0.65, 10), toonMat('#785337'));
+    stump.position.set(-1.15, 0.32, 3.5); addOutline(stump, 30); scene.add(stump);
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.22, 1.5, 10), toonMat('#785337'));
+    log.rotation.z = Math.PI / 2; log.rotation.y = 0.35; log.position.set(1.2, 0.20, 3.6); addOutline(log, 30); scene.add(log);
+  } else if (env === 'sky_aerial') {
+    // High-Altitude Aerial Archipelago Sea + Multiple Green Islands (Pilot POV!)
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), matteMat('#1D4ED8', makePainterlyTex('asea', '#1D4ED8', '#153E75', 'noise', 14), 0.90));
+    sea.rotation.x = -Math.PI / 2; sea.position.y = -8; scene.add(sea);
+    for (const [ix, iz, sc, col] of [
+      [-6.5, -6, 1.25, '#2E8B57'],
+      [5.5, -4, 1.15, '#3CA368'],
+      [0.2, -2, 1.10, '#2E8B57'],
+      [-4.2, 5, 1.20, '#3CA368'],
+      [6.2, 4, 1.30, '#2E8B57'],
+      [-8.5, -16, 1.65, '#2E8B57'],
+      [7.8, -15, 1.55, '#3CA368'],
+    ]) {
+      const isl = buildIslandDome({ radius: 2.2 });
+      isl.scale.setScalar(sc); isl.position.set(ix, -8, iz); scene.add(isl);
+    }
+    // FOREGROUND OCCLUDERS: High altitude cloud puffs framing lower-left / right corners cleanly!
+    const cMat = toonMat('#F8FAFC');
+    for (const [cx, cy, cz, r] of [[-4.2, -3.2, 4.4, 0.85], [4.4, -3.4, 4.5, 0.9]]) {
+      const cld = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), cMat);
+      cld.scale.set(1.5, 0.65, 0.85); cld.position.set(cx, cy, cz); scene.add(cld);
+    }
   } else {
     const mudTex = makePainterlyTex('mud', '#6B4E37', '#4A3321', 'noise', 8);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(50, 50), matteMat('#6B4E37', mudTex, 0.95));
@@ -1179,16 +1530,11 @@ function drawCurvedLimb(ctx, ax, ay, jx, jy, ex, ey, baseW = 14, withHand = fals
   }
 }
 
-const _CHAR_BUF = document.createElement('canvas');
-_CHAR_BUF.width = 512; _CHAR_BUF.height = 768;
-
 function drawStickCharacter(ctx, baseSpec, localT, mood) {
   const spec = resolveCharacterState(baseSpec, localT);
   const cw = ctx.canvas.width, ch = ctx.canvas.height;
   ctx.clearRect(0, 0, cw, ch);
 
-  const bctx = _CHAR_BUF.getContext('2d');
-  bctx.clearRect(0, 0, cw, ch);
   const groundY = ch * 0.92;
   const cx = cw * 0.5;
   const pose = spec.pose || 'idle';
@@ -1234,7 +1580,7 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
   const shoulderY = hipY - 120 + crouchOffset * 0.10;
   const headY = shoulderY - 94 + breath * 0.7;
 
-  // 1) Draw ground contact shadow directly onto output canvas so it does NOT emit a white halo
+  // Ground contact shadow directly beneath feet
   ctx.save();
   ctx.translate(cx, groundY);
   ctx.scale(facing * stretchX, squashY);
@@ -1243,22 +1589,12 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
   ctx.beginPath();
   ctx.ellipse(leanX * 0.4, groundY + 4, 72 + crouchOffset * 0.15, 15, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.restore();
-
-  // 2) Render crisp cel-shaded character with self-lit luminance lift onto offscreen _CHAR_BUF
-  const c2 = ctx;
-  ctx = bctx;
-
-  ctx.save();
-  ctx.translate(cx, groundY);
-  ctx.scale(facing * stretchX, squashY);
-  ctx.translate(0, -groundY);
 
   if (pose === 'sitting') {
     drawCurvedLimb(ctx, -18, hipY, 44, hipY + 18, 52, hipY + 135, 14);
     drawCurvedLimb(ctx, 18, hipY, 68, hipY + 18, 76, hipY + 135, 14);
   } else {
-    const lLeg = solve2Joint(-18 + leanX * 0.2, hipY, -34 + walk * 56, groundY - Math.max(0, -walk) * 18, 94, 94, -1);
+    const lLeg = solve2Joint(-18 + leanX * 0.2, hipY, -34 + walk * 56, groundY - Math.max(0, -walk) * 18, 94, 94, 1);
     const rLeg = solve2Joint(18 + leanX * 0.2, hipY, 34 - walk * 56, groundY - Math.max(0, walk) * 18, 94, 94, -1);
     drawCurvedLimb(ctx, -18 + leanX * 0.2, hipY, lLeg.jx, lLeg.jy, lLeg.ex, lLeg.ey, 14);
     drawCurvedLimb(ctx, 18 + leanX * 0.2, hipY, rLeg.jx, rLeg.jy, rLeg.ex, rLeg.ey, 14);
@@ -1277,6 +1613,8 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
     soldier_khaki: { fill: '#C7AE58', shade: '#9A833B', trim: '#4A361D' },
     soldier_grey: { fill: '#7B8494', shade: '#5A6373', trim: '#475569' },
     general_officer: { fill: '#607080', shade: '#475569', trim: '#DC2626' },
+    navy_captain: { fill: '#1E3A6E', shade: '#13264B', trim: '#FACC15' },
+    navy_sailor: { fill: '#27467A', shade: '#192F57', trim: '#F8FAFC' },
   };
   const pal = palettes[outfit] || { fill: spec.color || '#4B8DF8', shade: '#1E3A8A', trim: '#FFFDF7' };
 
@@ -1311,6 +1649,31 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
     }
     ctx.strokeRect(14, shoulderY + 44, 22, 24);
     ctx.fillStyle = '#EF4444'; ctx.fillRect(19, shoulderY + 36, 4, 12);
+  } else if (outfit === 'navy_captain') {
+    // 1) Gold epaulets, 2) Dress shirt V & black tie, 3) Twin brass button rows, 4) Gold sleeve stripes/belt
+    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(-48, shoulderY - 2, 26, 13, 5); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(22, shoulderY - 2, 26, 13, 5); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath(); ctx.moveTo(-18, shoulderY + 2); ctx.lineTo(0, shoulderY + 38); ctx.lineTo(18, shoulderY + 2); ctx.fill();
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath(); ctx.moveTo(-5, shoulderY + 12); ctx.lineTo(5, shoulderY + 12); ctx.lineTo(3, shoulderY + 48); ctx.lineTo(-3, shoulderY + 48); ctx.fill();
+    ctx.fillStyle = '#EAB308';
+    for (const by of [shoulderY + 52, shoulderY + 76, shoulderY + 100]) {
+      ctx.beginPath(); ctx.arc(-14, by, 5, 0, Math.PI * 2); ctx.arc(14, by, 5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#0F172A'; ctx.fillRect(-46, hipY - 30, 92, 13);
+    ctx.fillStyle = '#FACC15'; ctx.fillRect(-10, hipY - 31, 20, 15);
+  } else if (outfit === 'navy_sailor') {
+    // 1) Square middy V-bib, 2) Twin white collar stripes, 3) Tied black neckerchief, 4) Canvas utility belt
+    ctx.fillStyle = '#1D3564'; ctx.strokeStyle = '#F8FAFC'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(-36, shoulderY + 2); ctx.lineTo(0, shoulderY + 38); ctx.lineTo(36, shoulderY + 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath(); ctx.moveTo(-14, shoulderY + 6); ctx.lineTo(0, shoulderY + 34); ctx.lineTo(14, shoulderY + 6); ctx.fill();
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath(); ctx.arc(0, shoulderY + 34, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-7, shoulderY + 34); ctx.lineTo(-14, shoulderY + 62); ctx.lineTo(0, shoulderY + 46); ctx.lineTo(14, shoulderY + 62); ctx.lineTo(7, shoulderY + 34); ctx.fill();
+    ctx.fillStyle = '#CBD5E1'; ctx.fillRect(-46, hipY - 32, 92, 14);
   } else {
     ctx.fillStyle = pal.shade; ctx.globalAlpha = 0.25;
     ctx.beginPath(); ctx.roundRect(-36, shoulderY + 4, 72, 22, 10); ctx.fill();
@@ -1476,6 +1839,18 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
     ctx.fillStyle = '#64748B';
     ctx.beginPath(); ctx.moveTo(-90, headY - 24); ctx.quadraticCurveTo(-86, headY - 114, 0, headY - 114);
     ctx.quadraticCurveTo(86, headY - 114, 90, headY - 24); ctx.lineTo(104, headY - 10); ctx.lineTo(-104, headY - 10); ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (hat === 'naval_cap') {
+    ctx.fillStyle = '#F8FAFC'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(-80, headY - 46); ctx.lineTo(80, headY - 46);
+    ctx.lineTo(96, headY - 90); ctx.lineTo(0, headY - 106); ctx.lineTo(-96, headY - 90); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#1E3A8A'; ctx.fillRect(-76, headY - 56, 152, 16);
+    ctx.fillStyle = '#0F172A'; ctx.fillRect(-8, headY - 44, 98, 15); ctx.strokeRect(-8, headY - 44, 98, 15);
+    ctx.fillStyle = '#FACC15'; ctx.beginPath(); ctx.arc(0, headY - 76, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  } else if (hat === 'sailor_cap') {
+    ctx.fillStyle = '#F8FAFC'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.ellipse(0, headY - 56, 78, 30, 0, Math.PI, 0); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#E2E8F0';
+    ctx.beginPath(); ctx.roundRect(-84, headY - 62, 168, 22, 10); ctx.fill(); ctx.stroke();
   }
   ctx.restore();
 
@@ -1521,22 +1896,35 @@ function drawStickCharacter(ctx, baseSpec, localT, mood) {
     ctx.fillStyle = '#94A3B8'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
     ctx.beginPath(); ctx.moveTo(54, -44); ctx.lineTo(88, -74); ctx.lineTo(96, -34); ctx.lineTo(64, -26); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
+  } else if (held === 'branch') {
+    ctx.save(); ctx.translate(hx, hy);
+    ctx.strokeStyle = '#78350F'; ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.moveTo(-14, 14); ctx.quadraticCurveTo(28, -28, 72, -62); ctx.stroke();
+    ctx.fillStyle = '#2E8B57'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 4;
+    for (const [lx, ly, ang] of [[28, -28, -0.8], [52, -48, 0.3], [68, -62, -0.3], [40, -14, 0.9]]) {
+      ctx.save(); ctx.translate(lx, ly); ctx.rotate(ang);
+      ctx.beginPath(); ctx.ellipse(0, 0, 26, 11, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  } else if (held === 'paintbrush') {
+    ctx.save(); ctx.translate(hx, hy);
+    ctx.rotate(Math.sin(localT * 9.0) * 0.35 - 0.25);
+    ctx.strokeStyle = '#8C5E3A'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(-12, 12); ctx.lineTo(34, -34); ctx.stroke();
+    ctx.fillStyle = '#64748B'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.roundRect(28, -52, 26, 28, 5); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  } else if (held === 'binoculars') {
+    ctx.save(); ctx.translate(hx, hy);
+    ctx.fillStyle = '#1E293B'; ctx.strokeStyle = '#141414'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.roundRect(-8, -14, 38, 16, 4); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(-6, 4, 38, 16, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#38BDF8'; ctx.fillRect(28, -12, 6, 12); ctx.fillRect(28, 6, 6, 12);
+    ctx.restore();
   }
 
   ctx.restore();
   ctx.restore();
-
-  // 3) Composite subtle feathered warm-white outer rim glow behind the razor-sharp character layer!
-  ctx = c2;
-  ctx.save();
-  ctx.shadowColor = 'rgba(255, 250, 235, 0.30)';
-  ctx.shadowBlur = 24;
-  ctx.drawImage(_CHAR_BUF, 0, 0);
-  ctx.shadowBlur = 12;
-  ctx.shadowColor = 'rgba(255, 250, 235, 0.20)';
-  ctx.drawImage(_CHAR_BUF, 0, 0);
-  ctx.restore();
-  ctx.drawImage(_CHAR_BUF, 0, 0);
 }
 
 function createCharacterNode(spec, mood) {
@@ -1547,7 +1935,7 @@ function createCharacterNode(spec, mood) {
   const h = spec.height || 3.4;
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(h * (512 / 768), h),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.01, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.16, side: THREE.DoubleSide })
   );
   const pos = spec.pos || [0, 0, 0];
   mesh.position.set(pos[0], pos[1] + h * 0.46, pos[2]);
@@ -1887,6 +2275,17 @@ window.renderAtTime = (t) => {
       }
     }
     if (pr.userData.sway) pr.rotation.z = Math.sin(t * 2.2) * 0.035;
+    if (pr.userData.bob && sp.pos) pr.position.y = sp.pos[1] + Math.sin(t * 2.1) * 0.05;
+    if (pr.userData.propeller) pr.userData.propeller.rotation.x = t * 42;
+    if (sp.fall_at !== undefined && sp.pos) {
+      const ft = localT - sp.fall_at;
+      if (ft >= 0) {
+        const fu = ease(clamp(ft / 0.55, 0, 1), 'easeIn');
+        pr.rotation.z = -fu * 1.42;
+      } else {
+        pr.rotation.z = (ft > -0.6 && Math.abs(Math.sin(t * 22)) > 0.7) ? Math.sin(t * 36) * 0.04 : 0;
+      }
+    }
     if (sp.spin) {
       pr.rotation.x += (sp.spin[0] || 0) * 0.1;
       pr.rotation.y += (sp.spin[1] || 0) * 0.1;
@@ -1899,8 +2298,9 @@ window.renderAtTime = (t) => {
   const charStep = Math.floor(localT * 24);
   for (const chMesh of built.chars) {
     const sp = chMesh.userData.spec;
-    if (chMesh.userData.lastStep !== charStep) {
-      drawStickCharacter(chMesh.userData.ctx, sp, charStep / 24, chMesh.userData.mood);
+    const effTime = sp.freeze ? 0.0 : (charStep / 24);
+    if (chMesh.userData.lastStep !== charStep && (!sp.freeze || chMesh.userData.lastStep === -1)) {
+      drawStickCharacter(chMesh.userData.ctx, sp, effTime, chMesh.userData.mood);
       chMesh.userData.tex.needsUpdate = true;
       chMesh.userData.lastStep = charStep;
     }
